@@ -46,7 +46,7 @@ class FavouritesOutboxSyncHostTest {
         }
         override suspend fun remove(collectionId: String, artworkId: String): RemoteResult<Unit> {
             removeCalls += collectionId to artworkId
-            if (removeResult is RemoteResult.Ok) collections[collectionId]?.remove(artworkId)
+            if (removeResult is RemoteResult.Ok<*>) collections[collectionId]?.remove(artworkId)
             return removeResult
         }
     }
