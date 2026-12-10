@@ -43,31 +43,52 @@ class FavouritesStoreHostTest {
         canSetWallpaper = true
     )
 
+    private suspend fun ops(op: String) = store.pendingOps().filter { it.op == op }
+
     @Test fun addThenRemoveBeforeAnySyncLeavesNothingQueued() = runBlocking {
-        store.markFavourite(artwork("a"))
+        store.markFavourite(artwork("a"), collectionId = "A")
         assertEquals(1, store.pendingOps().size)
-        store.unmarkFavourite("a")
+        store.removeFromCollection("a", "A")
         assertTrue("nothing should be sent for a save the server never saw", store.pendingOps().isEmpty())
         assertNull(db.favouriteDao().getById("a"))
     }
 
-    @Test fun removingASyncedFavouriteQueuesExactlyOneRemove() = runBlocking {
-        store.markFavourite(artwork("a"), synced = true)
-        assertTrue(store.pendingOps().isEmpty())
-        store.unmarkFavourite("a")
-        store.unmarkFavourite("a")
-        val ops = store.pendingOps()
-        assertEquals(1, ops.size)
-        assertEquals(FavouriteOutboxEntity.OP_REMOVE, ops[0].op)
-        assertEquals(FavouriteEntity.PENDING_REMOVE, db.favouriteDao().getById("a")?.syncState)
+    @Test fun removingASyncedFavouriteQueuesOneRemoveForThatCollectionAndKeepsTheRow() = runBlocking {
+        store.markFavourite(artwork("a"), collectionId = "A", synced = true)
+        store.removeFromCollection("a", "A")
+        store.removeFromCollection("a", "A")
+        val removes = ops(FavouriteOutboxEntity.OP_REMOVE)
+        assertEquals(1, removes.size)
+        assertEquals("A", removes[0].collectionId)
+        assertEquals(FavouriteEntity.SYNCED, db.favouriteDao().getById("a")?.syncState)
+        assertEquals(setOf("a"), store.pendingRemovals("A"))
+        assertTrue(store.pendingRemovals("B").isEmpty())
     }
 
-    @Test fun readdingAfterAPendingRemoveCancelsTheRemove() = runBlocking {
-        store.markFavourite(artwork("a"), synced = true)
-        store.unmarkFavourite("a")
-        store.markFavourite(artwork("a"))
-        assertTrue("a re-add must not leave a removal queued", store.pendingOps().isEmpty())
-        assertEquals(FavouriteEntity.SYNCED, db.favouriteDao().getById("a")?.syncState)
-        assertTrue(store.isFavourite("a"))
+    @Test fun cancellingOneQueuedAddKeepsTheOther() = runBlocking {
+        store.markFavourite(artwork("a"), collectionId = "A")
+        store.markFavourite(artwork("a"), collectionId = "B")
+        store.removeFromCollection("a", "A")
+        val adds = ops(FavouriteOutboxEntity.OP_ADD)
+        assertEquals(listOf("B"), adds.map { it.collectionId })
+        assertTrue(ops(FavouriteOutboxEntity.OP_REMOVE).isEmpty())
+        assertEquals("the row is still needed for B", "a", db.favouriteDao().getById("a")?.artworkId)
+    }
+
+    @Test fun readdingToTheSameCollectionCancelsItsRemoveButNotAnotherCollectionsRemove() = runBlocking {
+        store.markFavourite(artwork("a"), collectionId = "A", synced = true)
+        store.markFavourite(artwork("a"), collectionId = "B", synced = true)
+        store.removeFromCollection("a", "A")
+        store.removeFromCollection("a", "B")
+        store.markFavourite(artwork("a"), collectionId = "A", synced = true)
+        assertEquals(listOf("B"), ops(FavouriteOutboxEntity.OP_REMOVE).map { it.collectionId })
+    }
+
+    @Test fun savingASyncedArtworkIntoASecondCollectionOfflineQueuesTheAdd() = runBlocking {
+        store.markFavourite(artwork("a"), collectionId = "A", synced = true)
+        store.markFavourite(artwork("a"), collectionId = "B", synced = false)
+        assertEquals(listOf("B"), ops(FavouriteOutboxEntity.OP_ADD).map { it.collectionId })
+        store.markFavourite(artwork("a"), collectionId = "B", synced = false)
+        assertEquals("the same add must not be queued twice", 1, ops(FavouriteOutboxEntity.OP_ADD).size)
     }
 }

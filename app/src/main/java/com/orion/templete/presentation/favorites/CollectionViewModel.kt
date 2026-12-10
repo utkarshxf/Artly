@@ -10,7 +10,12 @@ import androidx.lifecycle.viewModelScope
 import com.orion.templete.data.local.entity.FavouriteEntity
 import com.orion.templete.data.model.artwork_model.ArtworkDTO
 import com.orion.templete.data.model.favorits.favoritesDTO
+import com.orion.templete.data.network.ApiService
+import com.orion.templete.data.repository.ApiFavouritesRemote
+import com.orion.templete.data.repository.FavouriteRemoval
 import com.orion.templete.data.repository.FavouritesOfflineStore
+import com.orion.templete.data.repository.RemovalOutcome
+import com.orion.templete.work.FavouritesSyncWorker
 import com.orion.templete.domain.repository.ArtworkRepository
 import com.orion.templete.util.ResponseStates
 import com.orion.templete.util.SecureStorage
@@ -29,6 +34,7 @@ class CollectionViewModel @Inject constructor(
     private val secureStorage: SecureStorage,
     private val trackEvents: TrackEvents,
     private val favouritesOfflineStore: FavouritesOfflineStore,
+    private val apiService: ApiService,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
     var collectionScreenUiState by mutableStateOf<CollectionScreenUiState>(CollectionScreenUiState.Loading)
@@ -48,6 +54,41 @@ class CollectionViewModel @Inject constructor(
 
     val currentUserId = secureStorage.getUserId()?:""
 
+    /** Artworks whose removal is in flight, so their card shows as busy. */
+    var removingIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /** One-shot message for the collection screen to show. */
+    var removalMessage by mutableStateOf<String?>(null)
+        private set
+
+    fun messageShown() { removalMessage = null }
+
+    /** Removes [artworkId] from the collection [collectionId] only. */
+    fun removeFromCollection(collectionId: String, artworkId: String, collectionName: String = "this collection") {
+        if (artworkId in removingIds) return
+        removingIds = removingIds + artworkId
+        viewModelScope.launch {
+            val outcome = try {
+                FavouriteRemoval(ApiFavouritesRemote(apiService), favouritesOfflineStore).remove(collectionId, artworkId)
+            } catch (t: Throwable) {
+                Log.w("OfflineFavourites", "removal failed", t)
+                RemovalOutcome.REFUSED
+            }
+            removingIds = removingIds - artworkId
+            if (outcome == RemovalOutcome.REFUSED) {
+                removalMessage = "Couldn't remove it. Try again."
+                return@launch
+            }
+            (collectionScreenUiState as? CollectionScreenUiState.Success)?.let { current ->
+                collectionScreenUiState = CollectionScreenUiState.Success(current.artwork.filter { it.id != artworkId })
+            }
+            removalMessage = if (outcome == RemovalOutcome.REMOVED) "Removed from $collectionName"
+            else "Removed. It'll sync when you're back online."
+            FavouritesSyncWorker.syncNow(appContext)
+        }
+    }
+
     init {
         // Guests have no collections; skip the call that would 401
         if (currentUserId.isNotBlank()) getFavoritesByUserId()
@@ -61,7 +102,9 @@ class CollectionViewModel @Inject constructor(
                     is ResponseStates.Loading -> CollectionScreenUiState.Loading
                     is ResponseStates.Success -> {
                         trackEvents.trackFavoritesViewed(favoriteId)
-                        CollectionScreenUiState.Success(response.data)
+                        // Hide what the user already removed but the server has not confirmed yet
+                        val pending = try { favouritesOfflineStore.pendingRemovals(favoriteId) } catch (t: Throwable) { emptySet() }
+                        CollectionScreenUiState.Success(response.data.filter { a -> a.id?.let { it in pending } != true })
                     }
                     is ResponseStates.Error -> CollectionScreenUiState.Error(response.error)
                 }

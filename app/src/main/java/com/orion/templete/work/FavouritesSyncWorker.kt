@@ -10,7 +10,9 @@ import androidx.work.WorkerParameters
 import com.orion.templete.data.local.dao.FavouriteDao
 import com.orion.templete.data.local.entity.FavouriteOutboxEntity
 import com.orion.templete.data.network.ApiService
+import com.orion.templete.data.repository.ApiFavouritesRemote
 import com.orion.templete.data.repository.FavouritesOfflineStore
+import com.orion.templete.data.repository.FavouritesOutboxSync
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -38,75 +40,25 @@ class FavouritesSyncWorker(
 
     override suspend fun doWork(): Result {
         val deps = EntryPointAccessors.fromApplication(applicationContext, Deps::class.java)
-        val ops = deps.favouritesOfflineStore().pendingOps()
-        if (ops.isEmpty()) return Result.success()
-        var hadFailure = false
-        for (op in ops) {
-            try {
-                when (op.op) {
-                    FavouriteOutboxEntity.OP_ADD -> {
-                        val collectionId = op.collectionId
-                        if (collectionId == null) {
-                            // Cannot route the save; leave the row pending and drop the op
-                            deps.favouriteDao().deleteOutboxOp(op.id)
-                        } else {
-                            val response = deps.apiService().saveOnFavorites(collectionId, op.artworkId)
-                            if (response.isSuccessful) {
-                                deps.favouritesOfflineStore().confirmSynced(op)
-                            } else {
-                                deps.favouritesOfflineStore().noteOpFailed(op)
-                                hadFailure = true
-                            }
-                        }
-                    }
-                    else -> {
-                        // REMOVE: find the collection that still holds the artwork and remove it there
-                        val userId = com.orion.templete.util.SecureStorage(applicationContext).getUserId()
-                        if (userId.isNullOrBlank()) {
-                            deps.favouritesOfflineStore().noteOpFailed(op)
-                            hadFailure = true
-                        } else {
-                            val collections = deps.apiService().getFavoritesByUserId(userId)
-                            if (!collections.isSuccessful) {
-                                deps.favouritesOfflineStore().noteOpFailed(op)
-                                hadFailure = true
-                            } else {
-                                var failed = false
-                                for (favorite in collections.body().orEmpty()) {
-                                    val favoriteId = favorite.id ?: continue
-                                    val artworks = deps.apiService().getArtworkByFavoriteId(favoriteId)
-                                    if (!artworks.isSuccessful) {
-                                        failed = true
-                                        continue
-                                    }
-                                    // The artwork can sit in more than one collection: clear all of them
-                                    if (artworks.body().orEmpty().any { it.id == op.artworkId }) {
-                                        val response = deps.apiService().removeArtworkFromFavorites(favoriteId, op.artworkId)
-                                        if (!response.isSuccessful) failed = true
-                                    }
-                                }
-                                when {
-                                    failed -> {
-                                        deps.favouritesOfflineStore().noteOpFailed(op)
-                                        hadFailure = true
-                                    }
-                                    // removed, or already gone from every collection: the local row goes either way
-                                    else -> deps.favouritesOfflineStore().confirmSynced(op)
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (t: Throwable) {
-                deps.favouritesOfflineStore().noteOpFailed(op)
-                hadFailure = true
-            }
-        }
-        return if (hadFailure) Result.retry() else Result.success()
+        if (deps.favouritesOfflineStore().pendingOps().isEmpty()) return Result.success()
+        val userId = com.orion.templete.util.SecureStorage(applicationContext).getUserId()
+        val failed = FavouritesOutboxSync(ApiFavouritesRemote(deps.apiService()), deps.favouritesOfflineStore(), userId).run()
+        return if (failed) Result.retry() else Result.success()
     }
 
     companion object {
         private const val UNIQUE_NAME = "favourites-outbox-sync"
+
+        /** Starts a sync as soon as there is a connection, so a removal does not wait for the hourly run. */
+        fun syncNow(context: Context) {
+            val request = androidx.work.OneTimeWorkRequestBuilder<FavouritesSyncWorker>()
+                .setConstraints(
+                    androidx.work.Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                )
+                .build()
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork("favourites-outbox-sync-now", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        }
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<FavouritesSyncWorker>(1, TimeUnit.HOURS)

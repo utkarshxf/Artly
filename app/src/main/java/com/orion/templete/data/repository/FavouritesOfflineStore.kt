@@ -60,9 +60,12 @@ class FavouritesOfflineStore @Inject constructor(
                 offlineState = existing?.offlineState ?: FavouriteEntity.OFFLINE_QUEUED
             )
         )
-        when {
-            readded -> dao.deleteOutboxOps(id, FavouriteOutboxEntity.OP_REMOVE)
-            !synced && newState == FavouriteEntity.PENDING_ADD && existingState != FavouriteEntity.PENDING_ADD ->
+        if (readded) dao.deleteOutboxOps(id, FavouriteOutboxEntity.OP_REMOVE)
+        if (collectionId != null) {
+            // A re-add to this collection cancels its queued removal; other collections are untouched
+            dao.deleteOutboxOpFor(id, FavouriteOutboxEntity.OP_REMOVE, collectionId)
+            // Queue the save whenever the server was not told, even if another collection already holds it
+            if (!synced && !dao.hasOutboxOp(id, FavouriteOutboxEntity.OP_ADD, collectionId)) {
                 dao.insertOutbox(
                     FavouriteOutboxEntity(
                         artworkId = id,
@@ -71,28 +74,24 @@ class FavouritesOfflineStore @Inject constructor(
                         createdAt = now
                     )
                 )
+            }
+        } else if (!synced && newState == FavouriteEntity.PENDING_ADD && existingState != FavouriteEntity.PENDING_ADD) {
+            dao.insertOutbox(
+                FavouriteOutboxEntity(artworkId = id, op = FavouriteOutboxEntity.OP_ADD, collectionId = null, createdAt = now)
+            )
         }
     }
 
-    suspend fun unmarkFavourite(artworkId: String) {
-        val existing = dao.getById(artworkId) ?: return
-        if (existing.syncState == FavouriteEntity.PENDING_ADD) {
-            // Never reached the server: cancel the queued save and drop the row, nothing to remove there
-            dao.deleteOutboxOps(artworkId, FavouriteOutboxEntity.OP_ADD)
-            dao.delete(artworkId)
-            return
-        }
-        dao.updateSyncState(artworkId, FavouriteEntity.PENDING_REMOVE)
-        // Exactly one pending removal, even if the user tapped twice
-        dao.deleteOutboxOps(artworkId, FavouriteOutboxEntity.OP_REMOVE)
-        dao.insertOutbox(
-            FavouriteOutboxEntity(
-                artworkId = artworkId,
-                op = FavouriteOutboxEntity.OP_REMOVE,
-                createdAt = System.currentTimeMillis()
-            )
-        )
-    }
+    /** Removes the artwork from one collection. Replaces the old whole-artwork removal. */
+    suspend fun removeFromCollection(artworkId: String, collectionId: String) =
+        dao.removeFromCollection(artworkId, collectionId, System.currentTimeMillis())
+
+    /** Artwork ids whose removal from [collectionId] is queued but not yet confirmed by the server. */
+    suspend fun pendingRemovals(collectionId: String): Set<String> = dao.pendingRemovalIds(collectionId).toSet()
+
+    /** The server confirmed a removal. [heldElsewhere] is true when another collection still holds the artwork. */
+    suspend fun confirmRemoval(op: FavouriteOutboxEntity, heldElsewhere: Boolean) =
+        dao.settleRemoval(op.id, op.artworkId, heldElsewhere)
 
     suspend fun pendingOps(): List<FavouriteOutboxEntity> = dao.pendingOps()
 
@@ -103,10 +102,13 @@ class FavouritesOfflineStore @Inject constructor(
         if (dao.pendingOps().none { it.id == op.id }) return
         when (op.op) {
             FavouriteOutboxEntity.OP_ADD -> dao.updateSyncState(op.artworkId, FavouriteEntity.SYNCED)
-            FavouriteOutboxEntity.OP_REMOVE -> dao.delete(op.artworkId)
+            FavouriteOutboxEntity.OP_REMOVE -> return
         }
         dao.deleteOutboxOp(op.id)
     }
+
+    /** Drops an op that cannot be routed. */
+    suspend fun dropOp(op: FavouriteOutboxEntity) = dao.deleteOutboxOp(op.id)
 
     suspend fun noteOpFailed(op: FavouriteOutboxEntity) = dao.incrementOutboxAttempts(op.id)
 

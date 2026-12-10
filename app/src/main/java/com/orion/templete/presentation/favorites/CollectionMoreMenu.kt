@@ -62,15 +62,6 @@ fun CollectionMoreMenu(
         Divider()
 
         DropdownMenuItem(
-            text = { Text("Remove from Saved") },
-            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                onRemoveFromSaved()
-            }
-        )
-
-        DropdownMenuItem(
             text = { Text("Delete Collection") },
             leadingIcon = { 
                 Icon(
