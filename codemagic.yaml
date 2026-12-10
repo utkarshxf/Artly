@@ -1,0 +1,13 @@
+workflows:
+  artistry-host-tests:
+    name: Artistry host tests (favourites, wallpaper, daily notification)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Run host tests
+        script: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+    artifacts:
+      - app/build/reports/tests/testDebugUnitTest/**
+      - app/build/test-results/testDebugUnitTest/*.xml
