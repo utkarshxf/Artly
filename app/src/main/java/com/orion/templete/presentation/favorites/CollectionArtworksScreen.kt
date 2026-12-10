@@ -34,7 +34,6 @@ fun CollectionArtworksScreen(
     viewModel: CollectionViewModel = hiltViewModel(),
     modifier: Modifier = Modifier
 ) {
-    var showMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.getArtworkByFavoriteId(collectionId)
@@ -93,7 +92,6 @@ private fun CollectionContent(
     onRemove: (ArtworkDTO) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showMenu by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<ArtworkDTO?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -133,21 +131,6 @@ private fun CollectionContent(
                     IconButton(onClick = onBackClick) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back")
                     }
-                },
-                actions = {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More options")
-                    }
-                    CollectionMoreMenu(
-                        showMenu = showMenu,
-                        onDismiss = { showMenu = false },
-                        onRename = { /* Handle rename */ },
-                        onShare = { /* Handle share */ },
-                        onDownload = { /* Handle download */ },
-                        onAddToAlbum = { /* Handle add to album */ },
-                        onRemoveFromSaved = { },
-                        onDelete = { /* Show delete confirmation dialog */ }
-                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,

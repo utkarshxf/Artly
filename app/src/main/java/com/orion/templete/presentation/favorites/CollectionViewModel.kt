@@ -71,6 +71,10 @@ class CollectionViewModel @Inject constructor(
         viewModelScope.launch {
             val outcome = try {
                 FavouriteRemoval(ApiFavouritesRemote(apiService), favouritesOfflineStore).remove(collectionId, artworkId)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                // The screen went away mid-call. Nothing is queued, the card returns, and the sync
+                // settles the row if the server did take the removal.
+                throw c
             } catch (t: Throwable) {
                 Log.w("OfflineFavourites", "removal failed", t)
                 RemovalOutcome.REFUSED
