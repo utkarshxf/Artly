@@ -42,23 +42,57 @@ object ArtworkSaver {
         }
     }
 
-    fun fileNameFor(title: String?, imageUrl: String): String {
+    /**
+     * File name from the artwork title and the extension read from the file's own bytes.
+     * The type never comes from the URL: a query string or a IIIF-style path would turn a PNG
+     * or WebP into a mislabelled JPEG, and a TIFF into an unopenable one.
+     */
+    fun fileNameFor(title: String?, ext: String?): String {
         val base = (title ?: "artwork")
             .replace(Regex("[^A-Za-z0-9 _-]"), "")
             .trim()
             .replace(' ', '_')
             .ifBlank { "artwork" }
             .take(60)
-        val ext = imageUrl.substringAfterLast('.', "jpg").take(5).lowercase()
-            .let { if (it in listOf("jpg", "jpeg", "png", "webp")) it else "jpg" }
-        return "$base.$ext"
+        val safeExt = ext?.lowercase()?.takeIf { it in KNOWN_EXTENSIONS } ?: "jpg"
+        return "$base.$safeExt"
+    }
+
+    /** Extension read from the file's leading bytes, or null when the type is not recognised. */
+    fun sniffExtension(src: File): String? = try {
+        val head = ByteArray(12)
+        val read = src.inputStream().use { it.read(head) }
+        sniffExtension(head, read)
+    } catch (t: Throwable) {
+        null
+    }
+
+    internal fun sniffExtension(head: ByteArray, read: Int): String? {
+        if (read >= 3 && head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() && head[2] == 0xFF.toByte()) return "jpg"
+        if (read >= 4 && head[0] == 0x89.toByte() && head[1] == 0x50.toByte() &&
+            head[2] == 0x4E.toByte() && head[3] == 0x47.toByte()
+        ) return "png"
+        if (read >= 12 && head[0] == 0x52.toByte() && head[1] == 0x49.toByte() &&
+            head[2] == 0x46.toByte() && head[3] == 0x46.toByte() &&
+            head[8] == 0x57.toByte() && head[9] == 0x45.toByte() &&
+            head[10] == 0x42.toByte() && head[11] == 0x50.toByte()
+        ) return "webp"
+        if (read >= 3 && head[0] == 0x47.toByte() && head[1] == 0x49.toByte() && head[2] == 0x46.toByte()) return "gif"
+        if (read >= 4 && ((head[0] == 0x49.toByte() && head[1] == 0x49.toByte() && head[2] == 0x2A.toByte()) ||
+                (head[0] == 0x4D.toByte() && head[1] == 0x4D.toByte() && head[2] == 0x00.toByte() && head[3] == 0x2A.toByte()))
+        ) return "tif"
+        return null
     }
 
     private fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "png" -> "image/png"
         "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "tif", "tiff" -> "image/tiff"
         else -> "image/jpeg"
     }
+
+    private val KNOWN_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "tif", "tiff")
 
     suspend fun saveToGallery(ctx: Context, src: File, name: String): Uri = withContext(Dispatchers.IO) {
         val appCtx = ctx.applicationContext

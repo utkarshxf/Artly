@@ -34,6 +34,13 @@ class FavouritesOfflineStore @Inject constructor(
         val id = artwork.id ?: return
         val now = System.currentTimeMillis()
         val existing = dao.getById(id)
+        val existingState = existing?.syncState
+        // Re-adding something that was waiting for removal cancels that removal: the server still has it
+        val readded = existingState == FavouriteEntity.PENDING_REMOVE
+        val newState = when {
+            synced || existingState == FavouriteEntity.SYNCED || readded -> FavouriteEntity.SYNCED
+            else -> FavouriteEntity.PENDING_ADD
+        }
         dao.upsert(
             FavouriteEntity(
                 artworkId = id,
@@ -45,23 +52,44 @@ class FavouritesOfflineStore @Inject constructor(
                 canSetWallpaper = artwork.canSetWallpaper == true,
                 addedAt = existing?.addedAt ?: now,
                 lastViewedAt = now,
-                syncState = if (synced || existing?.syncState == FavouriteEntity.SYNCED) FavouriteEntity.SYNCED else FavouriteEntity.PENDING_ADD,
+                syncState = newState,
                 localPath = existing?.localPath,
                 localBytes = existing?.localBytes ?: 0,
                 offlineState = existing?.offlineState ?: FavouriteEntity.OFFLINE_QUEUED
             )
         )
-        if (!synced && existing?.syncState != FavouriteEntity.SYNCED) {
-            dao.insertOutbox(FavouriteOutboxEntity(artworkId = id, op = FavouriteOutboxEntity.OP_ADD, collectionId = collectionId, createdAt = now))
+        when {
+            readded -> dao.deleteOutboxOps(id, FavouriteOutboxEntity.OP_REMOVE)
+            !synced && newState == FavouriteEntity.PENDING_ADD && existingState != FavouriteEntity.PENDING_ADD ->
+                dao.insertOutbox(
+                    FavouriteOutboxEntity(
+                        artworkId = id,
+                        op = FavouriteOutboxEntity.OP_ADD,
+                        collectionId = collectionId,
+                        createdAt = now
+                    )
+                )
         }
     }
 
     suspend fun unmarkFavourite(artworkId: String) {
         val existing = dao.getById(artworkId) ?: return
-        if (existing.syncState == FavouriteEntity.SYNCED) {
-            dao.updateSyncState(artworkId, FavouriteEntity.PENDING_REMOVE)
+        if (existing.syncState == FavouriteEntity.PENDING_ADD) {
+            // Never reached the server: cancel the queued save and drop the row, nothing to remove there
+            dao.deleteOutboxOps(artworkId, FavouriteOutboxEntity.OP_ADD)
+            dao.delete(artworkId)
+            return
         }
-        dao.insertOutbox(FavouriteOutboxEntity(artworkId = artworkId, op = FavouriteOutboxEntity.OP_REMOVE, createdAt = System.currentTimeMillis()))
+        dao.updateSyncState(artworkId, FavouriteEntity.PENDING_REMOVE)
+        // Exactly one pending removal, even if the user tapped twice
+        dao.deleteOutboxOps(artworkId, FavouriteOutboxEntity.OP_REMOVE)
+        dao.insertOutbox(
+            FavouriteOutboxEntity(
+                artworkId = artworkId,
+                op = FavouriteOutboxEntity.OP_REMOVE,
+                createdAt = System.currentTimeMillis()
+            )
+        )
     }
 
     suspend fun pendingOps(): List<FavouriteOutboxEntity> = dao.pendingOps()

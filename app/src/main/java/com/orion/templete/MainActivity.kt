@@ -1,11 +1,14 @@
 package com.orion.templete
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.app.ActivityCompat
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.orion.templete.data.model.chat.ChatDeepLink
 import com.orion.templete.domain.call.CallManager
@@ -65,6 +69,9 @@ class MainActivity : ComponentActivity() {
             storage.clearUserDetails()
         }
         installSplashScreen()
+
+        // Android 13+: the daily artwork notification is dropped silently without this grant
+        requestNotificationPermissionIfNeeded()
 
         // Shared-artwork link: artistry://artwork/<id> opens that artwork's detail page
         deepLinkArtwork.value = intent?.data
@@ -142,6 +149,18 @@ class MainActivity : ComponentActivity() {
     }
 
     // A chat notification tapped while this activity is running (singleTop launch or CLEAR_TOP | SINGLE_TOP flags)
+    private val notificationsRequestCode = 4101
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        ActivityCompat.requestPermissions(
+            this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationsRequestCode
+        )
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

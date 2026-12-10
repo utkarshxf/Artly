@@ -52,6 +52,9 @@ interface FavouriteDao {
     @Query("DELETE FROM favourite_outbox WHERE id = :id")
     suspend fun deleteOutboxOp(id: Long)
 
+    @Query("DELETE FROM favourite_outbox WHERE artworkId = :artworkId AND op = :op")
+    suspend fun deleteOutboxOps(artworkId: String, op: String)
+
     @Query("UPDATE favourite_outbox SET attempts = attempts + 1 WHERE id = :id")
     suspend fun incrementOutboxAttempts(id: Long)
 }

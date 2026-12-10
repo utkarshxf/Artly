@@ -261,6 +261,15 @@ interface ApiService {
     ): Response<Unit>
 
     /**
+     * Remove an artwork from a favourites collection (backend: favorites-api removeArtworkFromFavorites)
+     */
+    @PUT("/favorites/{id}/artwork/{artworkId}/remove-artwork")
+    suspend fun removeArtworkFromFavorites(
+        @Path("id") id: String,
+        @Path("artworkId") artworkId: String
+    ): Response<Unit>
+
+    /**
      * Get artworks by artist ID
      */
     @GET("/artist/getArtworkByArtistId")

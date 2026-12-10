@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Flushes the favourites outbox to the backend when the network is back.
  * ADD ops replay the save into the collection the user picked. REMOVE ops
- * have no backend endpoint yet and are dropped once the artwork is gone
- * locally; they are left for a later backend slice.
+ * look up which collection still holds the artwork and call the backend's
+ * remove-artwork route, so a removal is not undone by the next sync.
  */
 class FavouritesSyncWorker(
     appContext: Context,
@@ -60,8 +60,41 @@ class FavouritesSyncWorker(
                         }
                     }
                     else -> {
-                        // REMOVE: no backend endpoint yet; drop the op, local state already reflects it
-                        deps.favouriteDao().deleteOutboxOp(op.id)
+                        // REMOVE: find the collection that still holds the artwork and remove it there
+                        val userId = com.orion.templete.util.SecureStorage(applicationContext).getUserId()
+                        if (userId.isNullOrBlank()) {
+                            deps.favouritesOfflineStore().noteOpFailed(op)
+                            hadFailure = true
+                        } else {
+                            val collections = deps.apiService().getFavoritesByUserId(userId)
+                            if (!collections.isSuccessful) {
+                                deps.favouritesOfflineStore().noteOpFailed(op)
+                                hadFailure = true
+                            } else {
+                                var failed = false
+                                for (favorite in collections.body().orEmpty()) {
+                                    val favoriteId = favorite.id ?: continue
+                                    val artworks = deps.apiService().getArtworkByFavoriteId(favoriteId)
+                                    if (!artworks.isSuccessful) {
+                                        failed = true
+                                        continue
+                                    }
+                                    if (artworks.body().orEmpty().any { it.id == op.artworkId }) {
+                                        val response = deps.apiService().removeArtworkFromFavorites(favoriteId, op.artworkId)
+                                        if (!response.isSuccessful) failed = true
+                                        break
+                                    }
+                                }
+                                when {
+                                    failed -> {
+                                        deps.favouritesOfflineStore().noteOpFailed(op)
+                                        hadFailure = true
+                                    }
+                                    // removed, or already gone from every collection: the local row goes either way
+                                    else -> deps.favouritesOfflineStore().confirmSynced(op)
+                                }
+                            }
+                        }
                     }
                 }
             } catch (t: Throwable) {

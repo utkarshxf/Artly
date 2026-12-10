@@ -1,6 +1,6 @@
 workflows:
   artistry-host-tests:
-    name: Artistry host tests (favourites, wallpaper, daily notification)
+    name: Artistry host tests (save, wallpaper, favourites, daily notification)
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:

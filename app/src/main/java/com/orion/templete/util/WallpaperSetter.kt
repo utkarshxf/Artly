@@ -2,21 +2,26 @@ package com.orion.templete.util
 
 import android.app.WallpaperManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
- * Sets a downloaded artwork file as the device wallpaper.
+ * Sets a downloaded artwork file as the device wallpaper, home and lock screen.
  *
  * Used only for works the backend marks as wallpaper-eligible
  * (`can_set_wallpaper = true`, public-domain / CC0 only, decided server-side).
  *
  * The source is never decoded at full size: museum originals can be
  * 6,000-12,000 px, and passing a huge bitmap to the wallpaper service can put
- * SystemUI into a crash loop on some devices. We decode bounds first, then
- * downsample with inSampleSize so the long edge lands around 2x the screen.
+ * SystemUI into a crash loop on some devices. We read the bounds, work out the
+ * centre crop the screen needs, decode only that region with a sample size
+ * that keeps it at least the screen size, then scale to exactly the screen.
  */
 object WallpaperSetter {
 
@@ -33,19 +38,80 @@ object WallpaperSetter {
         if (srcW <= 0 || srcH <= 0) error("Could not decode the downloaded image")
 
         val metrics = appCtx.resources.displayMetrics
-        val targetW = metrics.widthPixels * 2
-        val targetH = metrics.heightPixels * 2
-        var sample = 1
-        while (srcW / (sample * 2) >= targetW && srcH / (sample * 2) >= targetH) sample *= 2
+        val targetW = metrics.widthPixels.coerceAtLeast(1)
+        val targetH = metrics.heightPixels.coerceAtLeast(1)
 
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = BitmapFactory.decodeFile(src.absolutePath, opts)
-            ?: error("Could not decode the downloaded image")
+        val bitmap = decodeForScreen(src, srcW, srcH, targetW, targetH)
         try {
-            // null crop rect: the system center-crops to the screen aspect ratio
-            wm.setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM)
+            // Home and lock screen both get the artwork
+            wm.setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
         } finally {
             bitmap.recycle()
         }
+    }
+
+    /** Centre crop, in source pixels, with the screen's aspect ratio. */
+    internal fun centreCropRect(srcW: Int, srcH: Int, targetW: Int, targetH: Int): Rect {
+        if (srcW <= 0 || srcH <= 0) return Rect(0, 0, srcW.coerceAtLeast(1), srcH.coerceAtLeast(1))
+        val targetRatio = targetW.toDouble() / targetH.toDouble()
+        val srcRatio = srcW.toDouble() / srcH.toDouble()
+        return if (srcRatio > targetRatio) {
+            val w = (srcH * targetRatio).roundToInt().coerceIn(1, srcW)
+            val left = (srcW - w) / 2
+            Rect(left, 0, left + w, srcH)
+        } else {
+            val h = (srcW / targetRatio).roundToInt().coerceIn(1, srcH)
+            val top = (srcH - h) / 2
+            Rect(0, top, srcW, top + h)
+        }
+    }
+
+    /** Largest power-of-two sample that keeps the decoded region at least the target size. */
+    internal fun sampleSizeFor(w: Int, h: Int, targetW: Int, targetH: Int): Int {
+        if (w <= 0 || h <= 0 || targetW <= 0 || targetH <= 0) return 1
+        var sample = 1
+        while (w / (sample * 2) >= targetW && h / (sample * 2) >= targetH) sample *= 2
+        return sample
+    }
+
+    /**
+     * Decodes [src] to exactly [targetW] x [targetH]: only the centre crop is decoded, at a
+     * sample size that keeps it at least the target size, then scaled down.
+     */
+    internal fun decodeForScreen(src: File, srcW: Int, srcH: Int, targetW: Int, targetH: Int): Bitmap {
+        val crop = centreCropRect(srcW, srcH, targetW, targetH)
+        val sample = sampleSizeFor(crop.width(), crop.height(), targetW, targetH)
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+
+        var region: Bitmap? = null
+        val decoder = try {
+            @Suppress("DEPRECATION")
+            BitmapRegionDecoder.newInstance(src.absolutePath, false)
+        } catch (t: Throwable) {
+            null
+        }
+        if (decoder != null) {
+            try {
+                if (decoder.width == srcW && decoder.height == srcH) {
+                    region = decoder.decodeRegion(crop, opts)
+                }
+            } catch (t: Throwable) {
+                region = null
+            } finally {
+                decoder.recycle()
+            }
+        }
+
+        // Decoders that cannot decode a region fall back to a sampled full decode.
+        val decoded = region ?: run {
+            val fullSample = sampleSizeFor(srcW, srcH, targetW, targetH)
+            BitmapFactory.decodeFile(src.absolutePath, BitmapFactory.Options().apply { inSampleSize = fullSample })
+                ?: error("Could not decode the downloaded image")
+        }
+
+        if (decoded.width == targetW && decoded.height == targetH) return decoded
+        val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+        if (scaled !== decoded) decoded.recycle()
+        return scaled
     }
 }

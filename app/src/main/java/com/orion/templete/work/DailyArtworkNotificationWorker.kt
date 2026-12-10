@@ -2,7 +2,9 @@ package com.orion.templete.work
 
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.graphics.BitmapFactory
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -12,6 +14,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.orion.templete.MainActivity
 import com.orion.templete.R
 import com.orion.templete.data.network.ApiService
 import com.orion.templete.util.SecureStorage
@@ -45,6 +48,7 @@ class DailyArtworkNotificationWorker(
     }
 
     private data class DailyEntry(
+        val id: String?,
         val title: String,
         val artist: String,
         val story: String,
@@ -67,6 +71,7 @@ class DailyArtworkNotificationWorker(
             var story = desc.substringBefore(". ").trim()
             if (story.isNotEmpty() && !story.endsWith(".")) story += "."
             DailyEntry(
+                id = artwork.id,
                 title = artwork.title ?: return null,
                 artist = artwork.artist ?: "",
                 story = story.take(220),
@@ -83,6 +88,7 @@ class DailyArtworkNotificationWorker(
         val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
         val obj = array.getJSONObject(dayOfYear % array.length())
         return DailyEntry(
+            id = obj.optString("id").takeIf { it.isNotBlank() },
             title = obj.optString("title"),
             artist = obj.optString("artist"),
             story = obj.optString("story"),
@@ -113,11 +119,7 @@ class DailyArtworkNotificationWorker(
         val manager = NotificationManagerCompat.from(applicationContext)
         if (!manager.areNotificationsEnabled()) return
 
-        val launch = applicationContext.packageManager.getLaunchIntentForPackage(applicationContext.packageName)
-        val contentIntent = PendingIntent.getActivity(
-            applicationContext, 0, launch,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val contentIntent = contentIntentFor(entry) ?: return
 
         val text = if (entry.artist.isNotBlank()) "${entry.title} by ${entry.artist}" else entry.title
         val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
@@ -146,14 +148,39 @@ class DailyArtworkNotificationWorker(
         }
     }
 
+    /**
+     * Tapping the notification opens that artwork: the app's existing artistry://artwork/<id>
+     * link, handled by MainActivity on a cold start and while the app is already open.
+     */
+    private fun contentIntentFor(entry: DailyEntry): PendingIntent? {
+        val intent = if (!entry.id.isNullOrBlank()) {
+            Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("artistry://artwork/" + entry.id),
+                applicationContext,
+                MainActivity::class.java
+            )
+        } else {
+            applicationContext.packageManager.getLaunchIntentForPackage(applicationContext.packageName)
+        } ?: return null
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(
+            applicationContext, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     companion object {
         const val CHANNEL_ID = "daily_artwork"
         private const val NOTIFICATION_ID = 4101
         private const val UNIQUE_NAME = "daily-artwork-notification"
         private const val FALLBACK_ASSET = "daily_artworks.json"
+        private const val TARGET_HOUR = 9
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<DailyArtworkNotificationWorker>(1, TimeUnit.DAYS)
+                // First run at the next daily slot, not the moment the app is first opened
+                .setInitialDelay(millisUntilNextTarget(), TimeUnit.MILLISECONDS)
                 .build()
             WorkManager.getInstance(context)
                 .enqueueUniquePeriodicWork(UNIQUE_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
@@ -165,6 +192,17 @@ class DailyArtworkNotificationWorker(
                 .setDescription("A daily artwork with a short story")
                 .build()
             NotificationManagerCompat.from(context).createNotificationChannel(channel)
+        }
+
+        /** Time until the next daily slot ([TARGET_HOUR] local time), never zero. */
+        fun millisUntilNextTarget(now: Calendar = Calendar.getInstance()): Long {
+            val next = now.clone() as Calendar
+            next.set(Calendar.HOUR_OF_DAY, TARGET_HOUR)
+            next.set(Calendar.MINUTE, 0)
+            next.set(Calendar.SECOND, 0)
+            next.set(Calendar.MILLISECOND, 0)
+            if (next.timeInMillis <= now.timeInMillis) next.add(Calendar.DAY_OF_YEAR, 1)
+            return next.timeInMillis - now.timeInMillis
         }
     }
 }

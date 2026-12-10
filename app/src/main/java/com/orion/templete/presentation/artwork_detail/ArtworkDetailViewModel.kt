@@ -41,7 +41,11 @@ class ArtworkDetailViewModel @Inject constructor(
             saveImageUiState = try {
                 val cached = ArtworkSaver.downloadToCache(appContext, imageUrl)
                 try {
-                    ArtworkSaver.saveToGallery(appContext, cached, ArtworkSaver.fileNameFor(title, imageUrl))
+                    // The extension comes from the downloaded bytes, never from the URL
+                    ArtworkSaver.saveToGallery(
+                        appContext, cached,
+                        ArtworkSaver.fileNameFor(title, ArtworkSaver.sniffExtension(cached))
+                    )
                 } finally {
                     cached.delete()
                 }
