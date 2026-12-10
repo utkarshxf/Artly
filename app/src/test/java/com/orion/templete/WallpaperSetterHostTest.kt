@@ -26,7 +26,7 @@ import java.io.FileOutputStream
 
 /** Host-level checks for set-as-wallpaper. Not device evidence. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WallpaperSetterHostTest {
     @get:Rule val tmp = TemporaryFolder()

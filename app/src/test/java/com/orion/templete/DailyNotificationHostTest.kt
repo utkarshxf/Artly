@@ -21,6 +21,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 
 /** Host-level checks for the daily notification. Not device evidence. */
 @RunWith(RobolectricTestRunner::class)
@@ -55,11 +58,9 @@ class DailyNotificationHostTest {
         assertEquals(MainActivity::class.java.name, intent.component?.className)
     }
 
-    private fun at(hour: Int, minute: Int) = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, hour)
-        set(Calendar.MINUTE, minute)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
+    private fun at(hour: Int, minute: Int) = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"), Locale.US).apply {
+        clear()
+        set(2026, Calendar.JANUARY, 15, hour, minute, 0)
     }
 
     @Test fun theFirstRunLandsOnTheNineAmSlot() {
@@ -69,7 +70,8 @@ class DailyNotificationHostTest {
         assertEquals(1 * hour, DailyArtworkNotificationWorker.millisUntilNextTarget(at(8, 0)))
         assertEquals(30 * 60 * 1000, DailyArtworkNotificationWorker.millisUntilNextTarget(at(8, 30)))
         assertEquals(24 * hour, DailyArtworkNotificationWorker.millisUntilNextTarget(at(9, 0)))
-        assertEquals(24 * hour - 1, DailyArtworkNotificationWorker.millisUntilNextTarget(at(9, 1)))
+        assertEquals(TimeUnit.HOURS.toMillis(24) - TimeUnit.MINUTES.toMillis(1),
+            DailyArtworkNotificationWorker.millisUntilNextTarget(at(9, 1)))
     }
 
     @Test fun everyBundledFallbackEntryCarriesAnArtworkId() {
