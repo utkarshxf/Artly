@@ -84,13 +84,22 @@ class DailyNotificationHostTest {
         }
     }
 
-    @Test fun schedulingTwiceKeepsOneJob() {
+    @Test fun schedulingTwiceKeepsTheSameJob() {
+        // schedule() runs from Application.onCreate, including the process start WorkManager makes
+        // to run the job itself, so a second call must not replace the queued work
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         WorkManagerTestInitHelper.initializeTestWorkManager(ctx, Configuration.Builder().build())
         DailyArtworkNotificationWorker.schedule(ctx)
+        val first = WorkManager.getInstance(ctx).getWorkInfosForUniqueWork("daily-artwork-notification").get().single().id
         DailyArtworkNotificationWorker.schedule(ctx)
         val infos = WorkManager.getInstance(ctx).getWorkInfosForUniqueWork("daily-artwork-notification").get()
         assertEquals(1, infos.size)
         assertEquals(WorkInfo.State.ENQUEUED, infos[0].state)
+        assertEquals("the second call must keep the queued work, not replace it", first, infos[0].id)
+        assertEquals(
+            "the update migration must run once only",
+            2,
+            ctx.getSharedPreferences("daily_artwork", Context.MODE_PRIVATE).getInt("schedule_version", 0)
+        )
     }
 }

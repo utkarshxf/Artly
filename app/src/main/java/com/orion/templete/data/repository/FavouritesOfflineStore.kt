@@ -44,12 +44,14 @@ class FavouritesOfflineStore @Inject constructor(
         dao.upsert(
             FavouriteEntity(
                 artworkId = id,
-                title = artwork.title ?: "",
-                artist = artwork.artist ?: "",
-                imageUrl = artwork.imageUrl ?: "",
-                imageUrlCompressed = artwork.image_url_compressed,
-                canSave = artwork.canSave == true,
-                canSetWallpaper = artwork.canSetWallpaper == true,
+                // A caller that only has the id (or a partial artwork) must not wipe what the row
+                // already knows, or the offline copy can never be fetched and the flags go false
+                title = artwork.title ?: existing?.title ?: "",
+                artist = artwork.artist ?: existing?.artist ?: "",
+                imageUrl = artwork.imageUrl ?: existing?.imageUrl ?: "",
+                imageUrlCompressed = artwork.image_url_compressed ?: existing?.imageUrlCompressed,
+                canSave = artwork.canSave ?: existing?.canSave ?: false,
+                canSetWallpaper = artwork.canSetWallpaper ?: existing?.canSetWallpaper ?: false,
                 addedAt = existing?.addedAt ?: now,
                 lastViewedAt = now,
                 syncState = newState,

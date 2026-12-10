@@ -110,6 +110,30 @@ class WallpaperSetterHostTest {
         bmp.recycle()
     }
 
+
+    @Test fun theFallbackPathCropsToo() {
+        // BitmapRegionDecoder cannot decode GIF, so this takes the sampled full-decode fallback:
+        // the path where the artwork used to be squashed. Same striped fixture as the region test.
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val metrics = ctx.resources.displayMetrics
+        val gif = File(ctx.cacheDir, "striped.gif")
+        javaClass.classLoader!!.getResourceAsStream("striped.gif")!!.use { input ->
+            gif.outputStream().use { input.copyTo(it) }
+        }
+        val bmp = WallpaperSetter.decodeForScreen(gif, 1600, 1200, metrics.widthPixels, metrics.heightPixels)
+        assertEquals(metrics.widthPixels, bmp.width)
+        assertEquals(metrics.heightPixels, bmp.height)
+        val midY = bmp.height / 2
+        for (x in intArrayOf(0, bmp.width - 1)) {
+            val px = bmp.getPixel(x, midY)
+            assertTrue(
+                "fallback edge pixel " + x + " came from the source margin: #" + Integer.toHexString(px),
+                Color.green(px) > Color.red(px) && Color.green(px) > Color.blue(px)
+            )
+        }
+        bmp.recycle()
+    }
+
     @Test fun validImageIsAppliedToHomeAndLock() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val wm = WallpaperManager.getInstance(ctx)

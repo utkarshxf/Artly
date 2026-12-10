@@ -176,17 +176,27 @@ class DailyArtworkNotificationWorker(
         private const val UNIQUE_NAME = "daily-artwork-notification"
         private const val FALLBACK_ASSET = "daily_artworks.json"
         private const val TARGET_HOUR = 9
+        private const val PREFS = "daily_artwork"
+        private const val KEY_SCHEDULE_VERSION = "schedule_version"
+        private const val SCHEDULE_VERSION = 2
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<DailyArtworkNotificationWorker>(1, TimeUnit.DAYS)
                 // First run at the next daily slot, not the moment the app is first opened
                 .setInitialDelay(millisUntilNextTarget(), TimeUnit.MILLISECONDS)
                 .build()
-            val workManager = WorkManager.getInstance(context)
-            // KEEP would leave a phone that ran an older build on the old timing; replace it so the
-            // daily slot applies to existing installs too
-            workManager.cancelUniqueWork(UNIQUE_NAME)
-            workManager.enqueueUniquePeriodicWork(UNIQUE_NAME, ExistingPeriodicWorkPolicy.REPLACE, request)
+            // A phone that ran an older build keeps its old timing under KEEP, so the first launch
+            // after the update replaces the queued work once. Later launches must keep it: this runs
+            // from Application.onCreate, which also runs in the process WorkManager starts to run
+            // the job itself, so replacing every time would cancel the daily run.
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val migrated = prefs.getInt(KEY_SCHEDULE_VERSION, 0) >= SCHEDULE_VERSION
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                UNIQUE_NAME,
+                if (migrated) ExistingPeriodicWorkPolicy.KEEP else ExistingPeriodicWorkPolicy.REPLACE,
+                request
+            )
+            if (!migrated) prefs.edit().putInt(KEY_SCHEDULE_VERSION, SCHEDULE_VERSION).apply()
         }
 
         fun createChannel(context: Context) {
