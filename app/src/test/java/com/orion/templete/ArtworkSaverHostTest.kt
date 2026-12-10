@@ -99,7 +99,37 @@ class ArtworkSaverHostTest {
         val dest = File(uri.path!!)
         assertTrue(dest.exists())
         assertTrue(dest.readBytes().contentEquals(payload))
-        assertEquals("Sunflowers.png", dest.name)
+        assertTrue(dest.name.startsWith("Sunflowers"))
+        assertTrue(dest.name.endsWith(".png"))
         assertEquals("Artistry", dest.parentFile?.name)
+    }
+
+    @Test @Config(sdk = [28]) fun aSecondSaveOfTheSameTitleNeverOverwritesTheFirst() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val first = tmp.newFile("one.img").apply { writeBytes(byteArrayOf(1, 1, 1)) }
+        val second = tmp.newFile("two.img").apply { writeBytes(byteArrayOf(2, 2, 2)) }
+
+        val firstUri = ArtworkSaver.saveToGallery(ctx, first, "artwork.jpg")
+        val secondUri = ArtworkSaver.saveToGallery(ctx, second, "artwork.jpg")
+
+        val firstFile = File(firstUri.path!!)
+        val secondFile = File(secondUri.path!!)
+        assertTrue("the two saves must not share a file", firstFile.absolutePath != secondFile.absolutePath)
+        assertTrue(firstFile.exists())
+        assertTrue(secondFile.exists())
+        assertTrue(firstFile.readBytes().contentEquals(byteArrayOf(1, 1, 1)))
+        assertTrue(secondFile.readBytes().contentEquals(byteArrayOf(2, 2, 2)))
+    }
+
+    @Test fun uniqueFileAddsASuffixInsteadOfOverwriting() {
+        val dir = tmp.newFolder("Artistry")
+        val one = ArtworkSaver.uniqueFile(dir, "artwork.jpg")
+        one.writeText("first")
+        val two = ArtworkSaver.uniqueFile(dir, "artwork.jpg")
+        assertEquals("artwork_2.jpg", two.name)
+        two.writeText("second")
+        val three = ArtworkSaver.uniqueFile(dir, "artwork.jpg")
+        assertEquals("artwork_3.jpg", three.name)
+        assertEquals("first", one.readText())
     }
 }

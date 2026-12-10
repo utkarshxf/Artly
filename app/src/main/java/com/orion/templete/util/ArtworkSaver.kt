@@ -94,6 +94,20 @@ object ArtworkSaver {
 
     private val KNOWN_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "tif", "tiff")
 
+    /** [dir]/[name], with _2, _3 ... appended when that name is already taken. */
+    internal fun uniqueFile(dir: File, name: String): File {
+        val candidate = File(dir, name)
+        if (!candidate.exists()) return candidate
+        val base = name.substringBeforeLast('.', name)
+        val ext = name.substringAfterLast('.', "")
+        var index = 1
+        while (true) {
+            index++
+            val next = File(dir, if (ext.isEmpty()) "${base}_$index" else "${base}_$index.$ext")
+            if (!next.exists()) return next
+        }
+    }
+
     suspend fun saveToGallery(ctx: Context, src: File, name: String): Uri = withContext(Dispatchers.IO) {
         val appCtx = ctx.applicationContext
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -122,7 +136,8 @@ object ArtworkSaver {
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
                 "Artistry"
             ).apply { mkdirs() }
-            val dest = File(dir, name).also { src.copyTo(it, overwrite = true) }
+            // Never overwrite an earlier save: non-Latin titles all clean down to "artwork"
+            val dest = uniqueFile(dir, name).also { src.copyTo(it, overwrite = false) }
             MediaScannerConnection.scanFile(appCtx, arrayOf(dest.path), arrayOf(mimeFor(name)), null)
             Uri.fromFile(dest)
         }
