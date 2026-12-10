@@ -7,7 +7,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.orion.templete.util.WallpaperSetter
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
@@ -34,10 +33,10 @@ class WallpaperSetterHostTest {
 
     @Test fun validImageIsAppliedAsWallpaper() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        shadowOf(WallpaperManager.getInstance(ctx)).setIsWallpaperSupported(true)
+        val wm = WallpaperManager.getInstance(ctx)
+        shadowOf(wm).setIsWallpaperSupported(true)
         WallpaperSetter.setFromFile(ctx, jpeg(400, 800))
-        assertTrue(shadowOf(WallpaperManager.getInstance(ctx)).getBitmap(WallpaperManager.FLAG_SYSTEM) != null ||
-            shadowOf(WallpaperManager.getInstance(ctx)).isWallpaperSet(WallpaperManager.FLAG_SYSTEM))
+        assertNotNull(shadowOf(wm).getBitmap(WallpaperManager.FLAG_SYSTEM))
     }
 
     @Test fun undecodableFileFailsWithAMessageNotACrash() = runBlocking {

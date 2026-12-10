@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 
 /** Host-level checks for offline favourites (Room store + outbox). Not device evidence. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = android.app.Application::class)
 class FavouriteDaoHostTest {
     private lateinit var db: AppDatabase
 
