@@ -102,11 +102,24 @@ object WallpaperSetter {
             }
         }
 
-        // Decoders that cannot decode a region fall back to a sampled full decode.
+        // Decoders that cannot decode a region fall back to a sampled full decode, cropped to the
+        // same centre region so a landscape work is not squashed into the screen shape.
         val decoded = region ?: run {
             val fullSample = sampleSizeFor(srcW, srcH, targetW, targetH)
-            BitmapFactory.decodeFile(src.absolutePath, BitmapFactory.Options().apply { inSampleSize = fullSample })
-                ?: error("Could not decode the downloaded image")
+            val full = BitmapFactory.decodeFile(
+                src.absolutePath, BitmapFactory.Options().apply { inSampleSize = fullSample }
+            ) ?: error("Could not decode the downloaded image")
+            val left = (crop.left / fullSample).coerceIn(0, (full.width - 1).coerceAtLeast(0))
+            val top = (crop.top / fullSample).coerceIn(0, (full.height - 1).coerceAtLeast(0))
+            val width = (crop.width() / fullSample).coerceIn(1, (full.width - left).coerceAtLeast(1))
+            val height = (crop.height() / fullSample).coerceIn(1, (full.height - top).coerceAtLeast(1))
+            try {
+                val cropped = Bitmap.createBitmap(full, left, top, width, height)
+                if (cropped !== full) full.recycle()
+                cropped
+            } catch (t: Throwable) {
+                full
+            }
         }
 
         if (decoded.width == targetW && decoded.height == targetH) return decoded

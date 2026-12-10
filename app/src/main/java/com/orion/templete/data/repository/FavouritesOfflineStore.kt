@@ -96,6 +96,9 @@ class FavouritesOfflineStore @Inject constructor(
 
     /** Called by the sync slice after the backend confirms an op. */
     suspend fun confirmSynced(op: FavouriteOutboxEntity) {
+        // The user may have re-added or removed the artwork while the request was in flight; the op
+        // is gone from the outbox by then, so this confirmation must not touch the row
+        if (dao.pendingOps().none { it.id == op.id }) return
         when (op.op) {
             FavouriteOutboxEntity.OP_ADD -> dao.updateSyncState(op.artworkId, FavouriteEntity.SYNCED)
             FavouriteOutboxEntity.OP_REMOVE -> dao.delete(op.artworkId)

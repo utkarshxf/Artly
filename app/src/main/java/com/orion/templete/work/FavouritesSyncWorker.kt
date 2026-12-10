@@ -79,10 +79,10 @@ class FavouritesSyncWorker(
                                         failed = true
                                         continue
                                     }
+                                    // The artwork can sit in more than one collection: clear all of them
                                     if (artworks.body().orEmpty().any { it.id == op.artworkId }) {
                                         val response = deps.apiService().removeArtworkFromFavorites(favoriteId, op.artworkId)
                                         if (!response.isSuccessful) failed = true
-                                        break
                                     }
                                 }
                                 when {

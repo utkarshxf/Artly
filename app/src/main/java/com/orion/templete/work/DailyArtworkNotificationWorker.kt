@@ -182,8 +182,11 @@ class DailyArtworkNotificationWorker(
                 // First run at the next daily slot, not the moment the app is first opened
                 .setInitialDelay(millisUntilNextTarget(), TimeUnit.MILLISECONDS)
                 .build()
-            WorkManager.getInstance(context)
-                .enqueueUniquePeriodicWork(UNIQUE_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+            val workManager = WorkManager.getInstance(context)
+            // KEEP would leave a phone that ran an older build on the old timing; replace it so the
+            // daily slot applies to existing installs too
+            workManager.cancelUniqueWork(UNIQUE_NAME)
+            workManager.enqueueUniquePeriodicWork(UNIQUE_NAME, ExistingPeriodicWorkPolicy.REPLACE, request)
         }
 
         fun createChannel(context: Context) {

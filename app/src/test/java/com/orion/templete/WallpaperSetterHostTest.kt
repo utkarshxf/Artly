@@ -3,6 +3,9 @@ package com.orion.templete
 import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import androidx.test.core.app.ApplicationProvider
 import com.orion.templete.util.WallpaperSetter
 import kotlinx.coroutines.runBlocking
@@ -17,12 +20,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
 
 /** Host-level checks for set-as-wallpaper. Not device evidence. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WallpaperSetterHostTest {
     @get:Rule val tmp = TemporaryFolder()
 
@@ -30,6 +35,23 @@ class WallpaperSetterHostTest {
         val f = tmp.newFile()
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        bmp.recycle()
+        return f
+    }
+
+
+    /** A lossless source whose left and right margins are red and blue, the middle green. */
+    private fun stripedPng(w: Int, h: Int, edge: Int): File {
+        val f = tmp.newFile()
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.GREEN)
+        val paint = Paint()
+        paint.color = Color.RED
+        canvas.drawRect(0f, 0f, edge.toFloat(), h.toFloat(), paint)
+        paint.color = Color.BLUE
+        canvas.drawRect((w - edge).toFloat(), 0f, w.toFloat(), h.toFloat(), paint)
+        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bmp.recycle()
         return f
     }
@@ -61,6 +83,30 @@ class WallpaperSetterHostTest {
         val bmp = WallpaperSetter.decodeForScreen(jpeg(1600, 1200), 1600, 1200, metrics.widthPixels, metrics.heightPixels)
         assertEquals(metrics.widthPixels, bmp.width)
         assertEquals(metrics.heightPixels, bmp.height)
+        bmp.recycle()
+    }
+
+
+    @Test fun thePixelsComeFromTheCentreCropNotTheWholeFrame() {
+        // The screen is portrait and the source is landscape, so the source's margins must not reach
+        // the wallpaper. If the crop were skipped and the image squashed, the edges would be red/blue.
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val metrics = ctx.resources.displayMetrics
+        val srcW = 1600
+        val srcH = 1200
+        val bmp = WallpaperSetter.decodeForScreen(
+            stripedPng(srcW, srcH, 100), srcW, srcH, metrics.widthPixels, metrics.heightPixels
+        )
+        assertEquals(metrics.widthPixels, bmp.width)
+        assertEquals(metrics.heightPixels, bmp.height)
+        val midY = bmp.height / 2
+        for (x in intArrayOf(0, bmp.width - 1)) {
+            val px = bmp.getPixel(x, midY)
+            assertTrue(
+                "edge pixel " + x + " came from the source margin: #" + Integer.toHexString(px),
+                Color.green(px) > Color.red(px) && Color.green(px) > Color.blue(px)
+            )
+        }
         bmp.recycle()
     }
 

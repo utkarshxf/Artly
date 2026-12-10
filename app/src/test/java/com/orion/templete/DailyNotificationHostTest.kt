@@ -55,19 +55,33 @@ class DailyNotificationHostTest {
         assertEquals(MainActivity::class.java.name, intent.component?.className)
     }
 
-    @Test fun firstRunIsADayOutNotImmediately() {
-        val inAnHour = Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) }
-        val until = DailyArtworkNotificationWorker.millisUntilNextTarget(inAnHour)
-        assertTrue("must be in the future, got $until", until > 0)
-        assertTrue("must be within a day, got $until", until <= 24L * 60 * 60 * 1000)
+    private fun at(hour: Int, minute: Int) = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, hour)
+        set(Calendar.MINUTE, minute)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
 
-        val atNine = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 9)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+    @Test fun theFirstRunLandsOnTheNineAmSlot() {
+        val hour = 60L * 60 * 1000
+        // A function that always returned 24h would pass a loose range check, so pin exact values
+        assertEquals(22 * hour + 30 * 60 * 1000, DailyArtworkNotificationWorker.millisUntilNextTarget(at(10, 30)))
+        assertEquals(1 * hour, DailyArtworkNotificationWorker.millisUntilNextTarget(at(8, 0)))
+        assertEquals(30 * 60 * 1000, DailyArtworkNotificationWorker.millisUntilNextTarget(at(8, 30)))
+        assertEquals(24 * hour, DailyArtworkNotificationWorker.millisUntilNextTarget(at(9, 0)))
+        assertEquals(24 * hour - 1, DailyArtworkNotificationWorker.millisUntilNextTarget(at(9, 1)))
+    }
+
+    @Test fun everyBundledFallbackEntryCarriesAnArtworkId() {
+        // A tap can only open the right artwork if every offline entry has an id
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val json = ctx.assets.open("daily_artworks.json").bufferedReader().use { it.readText() }
+        val array = org.json.JSONArray(json)
+        assertTrue("the bundled fallback list is empty", array.length() > 0)
+        for (i in 0 until array.length()) {
+            val id = array.getJSONObject(i).optString("id")
+            assertTrue("fallback entry " + i + " has no id", id.isNotBlank())
         }
-        assertEquals(24L * 60 * 60 * 1000, DailyArtworkNotificationWorker.millisUntilNextTarget(atNine))
     }
 
     @Test fun schedulingTwiceKeepsOneJob() {
