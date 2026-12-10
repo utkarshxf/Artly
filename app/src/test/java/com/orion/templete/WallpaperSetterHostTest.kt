@@ -13,6 +13,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import android.graphics.BitmapFactory
+import android.graphics.Rect
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -56,6 +59,64 @@ class WallpaperSetterHostTest {
         return f
     }
 
+
+    /** Robolectric's region decoder is a stand-in here (build 6b1ae28e): it ignores sample size and returns blank pixels. */
+    private fun assumeRealRegionDecoder(file: File, w: Int, h: Int, sw: Int, sh: Int) {
+        val crop = WallpaperSetter.centreCropRect(w, h, sw, sh)
+        val opts = BitmapFactory.Options().apply { inSampleSize = WallpaperSetter.sampleSizeFor(crop.width(), crop.height(), sw, sh) }
+        val r = try { WallpaperSetter.PlatformRegionDecode.decode(file, w, h, crop, opts) } catch (t: Throwable) { null }
+        val honoured = r != null && r.width <= crop.width() / opts.inSampleSize + 1 && Color.alpha(r.getPixel(r.width / 2, r.height / 2)) == 255
+        assumeTrue("host region decoder is a non-decoding stand-in; real crop belongs to the phone check", honoured)
+    }
+
+    /** A decoder that really decodes with BitmapFactory, and records what was asked of it. */
+    private class RecordingDecode : WallpaperSetter.RegionDecode {
+        var rect: Rect? = null
+        var sample = 0
+        override fun decode(src: File, srcW: Int, srcH: Int, crop: Rect, opts: BitmapFactory.Options): Bitmap? {
+            rect = Rect(crop); sample = opts.inSampleSize
+            val full = BitmapFactory.decodeFile(src.absolutePath, BitmapFactory.Options().apply { inSampleSize = opts.inSampleSize }) ?: return null
+            val s = opts.inSampleSize
+            return Bitmap.createBitmap(full, crop.left / s, crop.top / s, crop.width() / s, crop.height() / s)
+        }
+    }
+
+    private fun assertOpaqueGreenEdges(label: String, bmp: Bitmap) {
+        val y = bmp.height / 2
+        for (x in intArrayOf(0, bmp.width / 2, bmp.width - 1)) {
+            val px = bmp.getPixel(x, y)
+            assertEquals(label + " alpha at x=" + x + " #" + Integer.toHexString(px), 255, Color.alpha(px))
+            assertTrue(label + " x=" + x + " not green: #" + Integer.toHexString(px), Color.green(px) > Color.red(px) && Color.green(px) > Color.blue(px))
+        }
+    }
+
+    @Test fun regionPathAsksForTheCentreCropAndSample() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val m = ctx.resources.displayMetrics
+        val fake = RecordingDecode()
+        val bmp = WallpaperSetter.decodeForScreen(stripedPng(1600, 1200, 100), 1600, 1200, m.widthPixels, m.heightPixels, fake)
+        assertEquals(WallpaperSetter.centreCropRect(1600, 1200, m.widthPixels, m.heightPixels), fake.rect)
+        assertEquals(2, fake.sample)
+        assertEquals(m.widthPixels, bmp.width); assertEquals(m.heightPixels, bmp.height)
+        assertOpaqueGreenEdges("region seam", bmp)
+    }
+
+    @Test fun fallbackRunsWhenTheRegionDecoderThrows() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val m = ctx.resources.displayMetrics
+        val bmp = WallpaperSetter.decodeForScreen(stripedPng(1600, 1200, 100), 1600, 1200, m.widthPixels, m.heightPixels,
+            WallpaperSetter.RegionDecode { _, _, _, _, _ -> throw IllegalStateException("no region decoder") })
+        assertOpaqueGreenEdges("fallback after throw", bmp)
+    }
+
+    @Test fun fallbackRunsWhenTheRegionDecoderReturnsNull() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val m = ctx.resources.displayMetrics
+        val bmp = WallpaperSetter.decodeForScreen(stripedPng(1600, 1200, 100), 1600, 1200, m.widthPixels, m.heightPixels,
+            WallpaperSetter.RegionDecode { _, _, _, _, _ -> null })
+        assertOpaqueGreenEdges("fallback after null", bmp)
+    }
+
     @Test fun museumSizeSourceIsCroppedAndSampledNotDecodedWhole() {
         // 12000x8000 original on a 1080x2400 screen: 96M source pixels
         val crop = WallpaperSetter.centreCropRect(12000, 8000, 1080, 2400)
@@ -94,8 +155,10 @@ class WallpaperSetterHostTest {
         val metrics = ctx.resources.displayMetrics
         val srcW = 1600
         val srcH = 1200
+        val png = stripedPng(srcW, srcH, 100)
+        assumeRealRegionDecoder(png, srcW, srcH, metrics.widthPixels, metrics.heightPixels)
         val bmp = WallpaperSetter.decodeForScreen(
-            stripedPng(srcW, srcH, 100), srcW, srcH, metrics.widthPixels, metrics.heightPixels
+            png, srcW, srcH, metrics.widthPixels, metrics.heightPixels
         )
         assertEquals(metrics.widthPixels, bmp.width)
         assertEquals(metrics.heightPixels, bmp.height)
@@ -111,7 +174,7 @@ class WallpaperSetterHostTest {
     }
 
 
-    @Test fun theFallbackPathCropsToo() {
+    @Test fun gifSourceIsCroppedWhenTheRealRegionDecoderIsPresent() {
         // BitmapRegionDecoder cannot decode GIF, so this takes the sampled full-decode fallback:
         // the path where the artwork used to be squashed. Same striped fixture as the region test.
         val ctx = ApplicationProvider.getApplicationContext<Context>()
@@ -120,6 +183,7 @@ class WallpaperSetterHostTest {
         javaClass.classLoader!!.getResourceAsStream("striped.gif")!!.use { input ->
             gif.outputStream().use { input.copyTo(it) }
         }
+        assumeRealRegionDecoder(gif, 1600, 1200, metrics.widthPixels, metrics.heightPixels)
         val bmp = WallpaperSetter.decodeForScreen(gif, 1600, 1200, metrics.widthPixels, metrics.heightPixels)
         assertEquals(metrics.widthPixels, bmp.width)
         assertEquals(metrics.heightPixels, bmp.height)

@@ -78,28 +78,46 @@ object WallpaperSetter {
      * Decodes [src] to exactly [targetW] x [targetH]: only the centre crop is decoded, at a
      * sample size that keeps it at least the target size, then scaled down.
      */
-    internal fun decodeForScreen(src: File, srcW: Int, srcH: Int, targetW: Int, targetH: Int): Bitmap {
-        val crop = centreCropRect(srcW, srcH, targetW, targetH)
-        val sample = sampleSizeFor(crop.width(), crop.height(), targetW, targetH)
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    /** Decodes one region of an image file. Returns null when the region cannot be decoded. */
+    internal fun interface RegionDecode {
+        fun decode(src: File, srcW: Int, srcH: Int, crop: Rect, opts: BitmapFactory.Options): Bitmap?
+    }
 
-        var region: Bitmap? = null
+    /** The platform decoder; tests can supply another. */
+    internal val PlatformRegionDecode = RegionDecode { src, srcW, srcH, crop, opts ->
         val decoder = try {
             @Suppress("DEPRECATION")
             BitmapRegionDecoder.newInstance(src.absolutePath, false)
         } catch (t: Throwable) {
             null
         }
-        if (decoder != null) {
+        if (decoder == null) {
+            null
+        } else {
             try {
-                if (decoder.width == srcW && decoder.height == srcH) {
-                    region = decoder.decodeRegion(crop, opts)
-                }
-            } catch (t: Throwable) {
-                region = null
+                if (decoder.width == srcW && decoder.height == srcH) decoder.decodeRegion(crop, opts) else null
             } finally {
                 decoder.recycle()
             }
+        }
+    }
+
+    internal fun decodeForScreen(
+        src: File,
+        srcW: Int,
+        srcH: Int,
+        targetW: Int,
+        targetH: Int,
+        regionDecode: RegionDecode = PlatformRegionDecode
+    ): Bitmap {
+        val crop = centreCropRect(srcW, srcH, targetW, targetH)
+        val sample = sampleSizeFor(crop.width(), crop.height(), targetW, targetH)
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+
+        val region: Bitmap? = try {
+            regionDecode.decode(src, srcW, srcH, crop, opts)
+        } catch (t: Throwable) {
+            null
         }
 
         // Decoders that cannot decode a region fall back to a sampled full decode, cropped to the
