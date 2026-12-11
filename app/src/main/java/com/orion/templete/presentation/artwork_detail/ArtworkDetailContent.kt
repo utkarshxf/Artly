@@ -1040,9 +1040,9 @@ private fun ParallaxToolbar(
 @Composable
 fun CircularButton(
     @DrawableRes iconResource: Int,
-    color: Color = Gray,
+    color: Color = Color.White,
     elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
-    tint: Color = LocalContentColor.current,
+    tint: Color = Color.White,
     onClick: () -> Unit = {}
 ) {
 
@@ -1050,7 +1050,9 @@ fun CircularButton(
         onClick = onClick,
         contentPadding = PaddingValues(),
         shape = RoundedCornerShape(4.dp),
-        colors = ButtonDefaults.buttonColors(containerColor =  LocalContentColor.current.copy(alpha = 0.45f), contentColor = color),
+        // A dark scrim and a white glyph so the control reads over any artwork, including a
+        // near-white canvas. 0.45 alpha over a bright image left the chevron nearly invisible.
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.6f), contentColor = color),
         elevation = elevation,
         modifier = Modifier
             .width(38.dp)
