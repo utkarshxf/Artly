@@ -8,11 +8,12 @@ import com.orion.templete.data.network.ApiService
 import com.orion.templete.domain.repository.ArtworkRepository
 import com.orion.templete.util.ResponseStates
 import com.orion.templete.util.SafeApiRequest
+import com.orion.templete.util.SecureStorage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import javax.inject.Inject
 
-class ArtworkRepositoryImplementation @Inject constructor(private val apiService: ApiService) :
+class ArtworkRepositoryImplementation @Inject constructor(private val apiService: ApiService, private val secureStorage: SecureStorage) :
     ArtworkRepository, SafeApiRequest() {
     override suspend fun getArtwork(): ArtworkDTO {
         val response = safeApiRequest { apiService.getAllArtworks() }
@@ -21,12 +22,22 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
 
     override suspend fun paginationArtwork(userId: String , offset: Int, pageSize: Int): List<ArtworkDTO> {
         Log.d("Exception" , userId + offset + pageSize)
-        val response = safeApiRequest { apiService.paginationArtwork(userId, offset, pageSize) }
+        com.orion.templete.util.GeoCountry.awaitLaunch()
+        val response = safeApiRequest { apiService.paginationArtwork(userId, offset, pageSize, com.orion.templete.util.GeoCountry.cached()) }
         return response
+    }
+
+    override suspend fun viewArtwork(artworkId: String, userId: String) {
+        // Seen-tracking is best effort: a missed view only means the artwork can reappear
+        try {
+            apiService.viewArtwork(artworkId, userId)
+        } catch (_: Exception) {
+        }
     }
 
     override suspend fun likeArtwork(artworkId: String, userId: String): Boolean {
         val response = apiService.likeArtwork(artworkId, userId)
+        if (response.isSuccessful) secureStorage.incrementLikeCount()
         return response.isSuccessful
     }
     override suspend fun disLikeArtwork(artworkId: String, userId: String): Boolean {
@@ -39,6 +50,8 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
             try {
                 val response = safeApiRequest { apiService.getArtworkById(userId = userId, artworkId = artworkId) }
                 emit(ResponseStates.Success(response))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))
             }
@@ -53,6 +66,8 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
         try {
             val response = safeApiRequest { apiService.moreFromArtist(userId = currentArtworkId, currentArtworkId = currentArtworkId, artistId = artistId) }
             emit(ResponseStates.Success(response))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))
         }
@@ -66,6 +81,8 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
         try {
             val response = safeApiRequest { apiService.similarGenreArtworks(userId = currentUserId, artworkId = artworkId) }
             emit(ResponseStates.Success(response))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))
         }
@@ -76,6 +93,8 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
         try {
             val response = safeApiRequest { apiService.getArtworkByFavoriteId(favoriteId) }
             emit(ResponseStates.Success(response))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))
         }
@@ -91,6 +110,8 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
             Log.d("Exception" , artworkId)
             val response = safeApiRequest { apiService.saveOnFavorites(favoritesId , artworkId) }
             emit(ResponseStates.Success(response))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d("Exception" , e.message.toString())
             emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))
@@ -101,6 +122,8 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
         try {
             val response = safeApiRequest { apiService.getFavoritesByUserId(userId) }
             emit(ResponseStates.Success(response))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))
         }
@@ -113,6 +136,8 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
         try {
             val response = safeApiRequest { apiService.createNewFavorites(userId , favorites) }
             emit(ResponseStates.Success(response))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))
         }
@@ -123,6 +148,8 @@ class ArtworkRepositoryImplementation @Inject constructor(private val apiService
         try {
             val response = safeApiRequest { apiService.getArtworkStats(artworkId) }
             emit(ResponseStates.Success(response))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))
         }

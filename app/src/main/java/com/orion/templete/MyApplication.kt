@@ -8,7 +8,6 @@ import coil.Coil
 import coil.ImageLoader
 import coil.request.CachePolicy
 import coil.util.DebugLogger
-import com.facebook.FacebookSdk
 import com.freshchat.consumer.sdk.Freshchat
 import com.freshchat.consumer.sdk.FreshchatConfig
 import com.orion.templete.util.TrackEvents
@@ -17,6 +16,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 
@@ -26,6 +29,11 @@ class MyApplication: Application() {
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(com.orion.templete.util.CropScreenInsets)
+
+        // Country detection for the geo-ranked feed + default narration language (v2.8.4):
+        // cached instantly, refreshed from the backend on every launch.
+        com.orion.templete.util.GeoCountry.init(this)
+        com.orion.templete.util.GeoCountry.refresh(com.orion.templete.data.network.ApiService.baseurl)
 
         // Initialize FreshChat
         val freshchatConfig = FreshchatConfig(
@@ -42,6 +50,25 @@ class MyApplication: Application() {
         Freshchat.getInstance(applicationContext)?.init(freshchatConfig)
 
         TrackEvents(this).trackAppOpened()
+
+        // Offline favourites: drop orphaned files and stale READY rows from the store,
+        // and keep the periodic outbox sync scheduled
+        com.orion.templete.work.FavouritesSyncWorker.schedule(this)
+
+        // Daily artwork notification: channel + periodic worker (fires offline from bundled fallbacks)
+        com.orion.templete.work.DailyArtworkNotificationWorker.createChannel(this)
+        com.orion.templete.work.DailyArtworkNotificationWorker.schedule(this)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val deps = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                    applicationContext,
+                    com.orion.templete.work.FavouriteArtworkDownloadWorker.Deps::class.java
+                )
+                deps.offlineImageManager().reconcile()
+            } catch (t: Throwable) {
+                Log.w("OfflineFavourites", "reconcile failed", t)
+            }
+        }
 
         // Create custom OkHttpClient that handles both Firebase and Wikimedia
         val okHttpClient = OkHttpClient.Builder()

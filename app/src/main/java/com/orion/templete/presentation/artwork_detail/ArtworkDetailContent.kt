@@ -1,5 +1,6 @@
 package com.orion.templete.presentation.artwork_detail
 
+import com.orion.templete.util.GuestGate
 import com.orion.templete.presentation.artist_profile.FollowArtistUiState
 import com.orion.templete.presentation.artist_profile.UnFollowArtistUiState
 import android.Manifest
@@ -19,6 +20,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -212,7 +216,13 @@ private fun Details(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            BasicInfo(artworkDetailsDTO, isLiked, viewModel, onShareToChat)
+            BasicInfo(artworkDetailsDTO, isLiked, viewModel, onShareToChat, onWatchReel = {
+                artworkDetailsDTO.id?.let { reelId ->
+                    navController.currentBackStackEntry?.savedStateHandle?.set(key = "reelsMode", value = "similar")
+                    navController.currentBackStackEntry?.savedStateHandle?.set(key = "reelsRefId", value = reelId)
+                    navController.navigate(Screens.ReelsFlow.route)
+                }
+            })
             Description(artworkDetailsDTO)
             ArtworkDetails(artworkDetailsDTO)
             AboutTheArtist(navController, artworkDetailsDTO.id)
@@ -233,6 +243,7 @@ fun AboutTheArtist(navController: NavController , id: String? , vm: ArtistProfil
         val it  = artistProfileUiState.artist
         // Follow right from the artwork (not on your own artist profile)
         val isMe = it.id.equals(vm.currentUserId, ignoreCase = true)
+        val context = LocalContext.current
         var following by remember(it.id) { mutableStateOf(it.follow) }
         var followBusy by remember { mutableStateOf(false) }
         LaunchedEffect(vm.followArtistUiState) {
@@ -260,7 +271,7 @@ fun AboutTheArtist(navController: NavController , id: String? , vm: ArtistProfil
             verified = it.verified == true,
             following = if (isMe) null else following,
             followBusy = followBusy,
-            onFollowClick = { if (following) vm.unfollowArtist(it.id) else vm.followUser(it.id) }
+            onFollowClick = { if (!GuestGate.check(context)) { if (following) vm.unfollowArtist(it.id) else vm.followUser(it.id) } }
         ) {
             navController.currentBackStackEntry?.savedStateHandle?.set(key = "UserID", value = it.id)
             navController.navigate(Screens.UserProfile.route)
@@ -345,12 +356,14 @@ fun Description(artworkDetailsDTO: ArtworkDTO) {
 }
 
 @RequiresApi(Build.VERSION_CODES.O)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BasicInfo(
     artworkDetailsDTO: ArtworkDTO,
     isLiked: MutableState<Boolean?>,
     viewModel: ArtworkDetailViewModel? = null,
-    onShareToChat: (() -> Unit)? = null
+    onShareToChat: (() -> Unit)? = null,
+    onWatchReel: (() -> Unit)? = null
 ) {
     val vm: ArtistProfileViewModel = hiltViewModel()
     var showComments by remember { mutableStateOf(false) }
@@ -361,11 +374,12 @@ fun BasicInfo(
     // MVVM: Collect artwork stats from ViewModel
     val artworkStatsState by viewModel?.artworkStatsUiState?.collectAsState() ?: remember { mutableStateOf(ArtworkStatsUiState.Loading) }
 
-    Row(
+    FlowRow(
         horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp)
+            .padding(top = 16.dp, start = 16.dp, end = 16.dp)
     ) {
         // MVVM: Display likes from API stats
         when (artworkStatsState) {
@@ -373,6 +387,7 @@ fun BasicInfo(
                 var update = remember { mutableStateOf(0) }
                 val stats = (artworkStatsState as ArtworkStatsUiState.Success).stats
                 ClickableIcon(if (isLiked.value == true) R.drawable.ic_favorite_filled else R.drawable.ic_favorite, tint = if (isLiked.value == true) MaterialTheme.colorScheme.error else  LocalContentColor.current, text = viewModel?.showLikes(stats.likes , update)?:stats.likes){
+                    if (GuestGate.check(context)) return@ClickableIcon
                     if(isLiked.value == true){
                         artworkDetailsDTO.id?.let { vm.unLikeArtwork(it) }
                         update.value --;
@@ -388,6 +403,7 @@ fun BasicInfo(
             }
             else -> {
                 ClickableIcon(if (isLiked.value == true) R.drawable.ic_favorite_filled else R.drawable.ic_favorite, tint = if (isLiked.value == true) MaterialTheme.colorScheme.error else  LocalContentColor.current, text = "" ){
+                    if (GuestGate.check(context)) return@ClickableIcon
                     if(isLiked.value == true){
                         artworkDetailsDTO.id?.let { vm.unLikeArtwork(it) }
                     }else{
@@ -401,10 +417,23 @@ fun BasicInfo(
             }
         }
         if (onShareToChat != null) {
-            ShareToChatAction(onClick = onShareToChat)
+            ShareToChatAction(onClick = { if (!GuestGate.check(context)) onShareToChat() })
         }
         InfoColumn(R.drawable.ic_save, "Save"){
-            showSavedFolders = true
+            if (!GuestGate.check(context)) showSavedFolders = true
+        }
+        if (onWatchReel != null) {
+            InfoColumn(R.drawable.ic_reels, "Reel") {
+                onWatchReel()
+            }
+        }
+        // High-res download to the gallery, public-domain works only (server-gated)
+        if (artworkDetailsDTO.canSave == true) {
+            DownloadToGalleryAction(artworkDetailsDTO, viewModel)
+        }
+        // Set as device wallpaper, public-domain works only (server-gated)
+        if (artworkDetailsDTO.canSetWallpaper == true) {
+            SetWallpaperAction(artworkDetailsDTO, viewModel)
         }
         // High-res download to the gallery, public-domain works only (server-gated)
         if (artworkDetailsDTO.canSave == true) {
@@ -415,7 +444,8 @@ fun BasicInfo(
         BottomSheet(onDismiss = { showSavedFolders = false }) {
             SaveSection(
                 dismiss = { showSavedFolders = false },
-                artworkDetailsDTO.id,
+                artworkId = artworkDetailsDTO.id,
+                artwork = artworkDetailsDTO,
                 vm = collectionVm
             )
         }
@@ -521,8 +551,10 @@ fun CommentSection(
                 maxLines = 5
             )
 
+            val context = LocalContext.current
             IconButton(
                 onClick = {
+                    if (GuestGate.check(context)) return@IconButton
                     if (commentText.isNotBlank()) {
                         onSendComment(commentText)
                         commentText = ""
@@ -543,6 +575,7 @@ fun CommentSection(
 fun SaveSection(
     dismiss: () -> Unit = {},
     artworkId: String? = null,
+    artwork: ArtworkDTO? = null,
     vm: CollectionViewModel = hiltViewModel()
 ) {
     var addCollectionDialog by remember { mutableStateOf(false) }
@@ -639,7 +672,7 @@ fun SaveSection(
                             CollectionCard(it , onClick = {
                                 it.id?.let { it1 ->
                                     if (artworkId != null) {
-                                        vm.saveOnFavorites(favoritesId = it1 , artworkId =artworkId)
+                                        vm.saveOnFavorites(favoritesId = it1 , artworkId = artworkId, artwork = artwork)
                                         Toast.makeText(context , "Saved" , Toast.LENGTH_SHORT).show()
                                         dismiss()
                                     }
@@ -690,11 +723,14 @@ private fun CommentItem(comment: GetCommentsDTO) {
 private fun ShareToChatAction(onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.clickable(
-            onClickLabel = "Send to a chat",
-            role = Role.Button,
-            onClick = onClick
-        )
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp)
+            .clickable(
+                onClickLabel = "Send to a chat",
+                role = Role.Button,
+                onClick = onClick
+            )
     ) {
         Icon(
             imageVector = PaperPlaneIcon,
@@ -702,8 +738,132 @@ private fun ShareToChatAction(onClick: () -> Unit) {
             tint = if (isSystemInDarkTheme()) Color.White else Color.Black,
             modifier = Modifier.size(24.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = "Share", fontWeight = Bold)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "Share",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = Bold,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+fun DownloadToGalleryAction(artwork: ArtworkDTO, viewModel: ArtworkDetailViewModel?) {
+    val context = LocalContext.current
+    var showMeteredDialog by remember { mutableStateOf(false) }
+    val saveState = viewModel?.saveImageUiState
+
+    fun startDownload() {
+        val url = artwork.imageUrl ?: return
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return // permission launcher below handles this path
+        }
+        viewModel?.saveImageToGallery(url, artwork.title)
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startDownload()
+        else Toast.makeText(context, "Storage permission is needed to save the image", Toast.LENGTH_SHORT).show()
+    }
+
+    val onDownloadClick = {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm?.isActiveNetworkMetered == true) showMeteredDialog = true else startDownload()
+        }
+    }
+
+    if (saveState is SaveImageUiState.Saving) {
+        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+    } else {
+        InfoColumn(R.drawable.ic_download, "Download") { onDownloadClick() }
+    }
+
+    LaunchedEffect(saveState) {
+        when (saveState) {
+            is SaveImageUiState.Saved -> {
+                Toast.makeText(context, "Saved to gallery", Toast.LENGTH_SHORT).show()
+                viewModel?.resetSaveImageState()
+            }
+            is SaveImageUiState.Error -> {
+                Toast.makeText(context, saveState.message, Toast.LENGTH_LONG).show()
+                viewModel?.resetSaveImageState()
+            }
+            else -> {}
+        }
+    }
+
+    if (showMeteredDialog) {
+        AlertDialog(
+            onDismissRequest = { showMeteredDialog = false },
+            title = { Text("Download on mobile data?") },
+            text = { Text("This is a high-resolution image and may use 20-50 MB of data.") },
+            confirmButton = {
+                TextButton(onClick = { showMeteredDialog = false; startDownload() }) { Text("Download") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMeteredDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+fun SetWallpaperAction(artwork: ArtworkDTO, viewModel: ArtworkDetailViewModel?) {
+    val context = LocalContext.current
+    var showMeteredDialog by remember { mutableStateOf(false) }
+    val wallpaperState = viewModel?.wallpaperUiState
+
+    fun startSetWallpaper() {
+        val url = artwork.imageUrl ?: return
+        viewModel?.setArtworkAsWallpaper(url)
+    }
+
+    val onWallpaperClick = {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm?.isActiveNetworkMetered == true) showMeteredDialog = true else startSetWallpaper()
+    }
+
+    if (wallpaperState is WallpaperUiState.Setting) {
+        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+    } else {
+        InfoColumn(R.drawable.ic_wallpaper, "Wallpaper") { onWallpaperClick() }
+    }
+
+    LaunchedEffect(wallpaperState) {
+        when (wallpaperState) {
+            is WallpaperUiState.Set -> {
+                Toast.makeText(context, "Wallpaper set (may not apply on some devices)", Toast.LENGTH_SHORT).show()
+                viewModel?.resetWallpaperState()
+            }
+            is WallpaperUiState.Error -> {
+                Toast.makeText(context, wallpaperState.message, Toast.LENGTH_LONG).show()
+                viewModel?.resetWallpaperState()
+            }
+            else -> {}
+        }
+    }
+
+    if (showMeteredDialog) {
+        AlertDialog(
+            onDismissRequest = { showMeteredDialog = false },
+            title = { Text("Download on mobile data?") },
+            text = { Text("Setting the wallpaper downloads a high-resolution image and may use 20-50 MB of data.") },
+            confirmButton = {
+                TextButton(onClick = { showMeteredDialog = false; startSetWallpaper() }) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMeteredDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -776,28 +936,52 @@ fun DownloadToGalleryAction(artwork: ArtworkDTO, viewModel: ArtworkDetailViewMod
 
 @Composable
 fun InfoColumn(@DrawableRes iconResource: Int, text: String , onClick: () -> Unit ={}) {
-    Row(verticalAlignment = Alignment.CenterVertically , modifier = Modifier.clickable { onClick() }) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp)
+            .clickable { onClick() }
+    ) {
         Icon(
             painter = (painterResource(id = iconResource)),
             contentDescription = null,
             tint =  if(isSystemInDarkTheme()) Color.White else Color.Black,
             modifier = Modifier.size(24.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = text, fontWeight = Bold)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 @Composable
 fun ClickableIcon(@DrawableRes iconResource: Int, text: String, tint: Color = LocalContentColor.current , onClick: () -> Unit = {}) {
-    Row(verticalAlignment = Alignment.CenterVertically , modifier = Modifier.clickable { onClick() }) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp)
+            .clickable { onClick() }
+    ) {
         Icon(
             painter = (painterResource(id = iconResource)),
             contentDescription = null,
             modifier = Modifier.size(24.dp),
             tint = tint
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = text, fontWeight = Bold)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -919,23 +1103,17 @@ private fun ParallaxToolbar(
         CircularButton(R.drawable.ic_arrow_back){
             navController.popBackStack()
         }
-        CircularButton(if (isLiked.value == true) R.drawable.ic_favorite_filled else R.drawable.ic_favorite ,  tint = if (isLiked.value == true) MaterialTheme.colorScheme.error else LocalContentColor.current ){
-            if(isLiked.value == true){
-                artworkDTO.id?.let { vm.unLikeArtwork(it) }
-            }else{
-                artworkDTO.id?.let { vm.likeArtwork(it) }
-            }
-            isLiked.value = !isLiked.value!!
-        }
+        // The like lives in the action row below the image, next to its count.
+        // One control per action, so the heart that used to sit on the image is gone.
     }
 }
 
 @Composable
 fun CircularButton(
     @DrawableRes iconResource: Int,
-    color: Color = Gray,
+    color: Color = Color.White,
     elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
-    tint: Color = LocalContentColor.current,
+    tint: Color = Color.White,
     onClick: () -> Unit = {}
 ) {
 
@@ -943,7 +1121,9 @@ fun CircularButton(
         onClick = onClick,
         contentPadding = PaddingValues(),
         shape = RoundedCornerShape(4.dp),
-        colors = ButtonDefaults.buttonColors(containerColor =  LocalContentColor.current.copy(alpha = 0.2f), contentColor = color),
+        // A dark scrim and a white glyph so the control reads over any artwork, including a
+        // near-white canvas. 0.45 alpha over a bright image left the chevron nearly invisible.
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.6f), contentColor = color),
         elevation = elevation,
         modifier = Modifier
             .width(38.dp)

@@ -21,9 +21,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orion.templete.data.model.artwork_model.ArtworkDTO
+import com.orion.templete.util.rememberOfflineFirstImageRequest
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -57,7 +59,7 @@ fun ArtworkItem(
             // Image takes up most of the space
             Image(
                 painter = rememberAsyncImagePainter(
-                    model = artwork.image_url_compressed,
+                    model = rememberOfflineFirstImageRequest(artwork.id, artwork.image_url_compressed),
                     placeholder = painterResource(id = R.drawable.placeholder),
                     error = painterResource(id = R.drawable.placeholder),
                     fallback = painterResource(id = R.drawable.placeholder)
@@ -79,14 +81,18 @@ fun ArtworkItem(
                     text = artwork.title ?: "",
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Text(
                     text = if(showArtistName) artwork.artist ?: "Unknown artist" else artwork.medium?:artwork.artist?:"",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }

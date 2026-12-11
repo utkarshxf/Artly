@@ -37,7 +37,8 @@ class ArtistRepositoryImplementation @Inject constructor(
 
     override suspend fun getPopularArtworks(userId :String): Flow<List<ArtworkDTO>>  = flow {
         try {
-            val response = safeApiRequest { apiService.getPopularArtworks(userId) }
+            com.orion.templete.util.GeoCountry.awaitLaunch()
+            val response = safeApiRequest { apiService.getPopularArtworks(userId, country = com.orion.templete.util.GeoCountry.cached()) }
             emit(response)
         } catch (e: Exception) {
             Log.e("ArtistRepository", "Error fetching popular artworks: ${e.message}")
@@ -76,6 +77,8 @@ class ArtistRepositoryImplementation @Inject constructor(
         try {
             val response = safeApiRequest { apiService.getTopArtists(page = 0, size = 10) }
             emit(ResponseStates.Success(response.artists ?: emptyList()))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d("Exception", e.message.toString())
             emit(ResponseStates.Error(e.message ?: "Unknown error occurred"))

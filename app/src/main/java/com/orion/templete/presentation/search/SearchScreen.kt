@@ -543,7 +543,7 @@ fun NewArtworks(state: NewArtworksUiState, navController: NavController) {
             is NewArtworksUiState.Error -> Text("Error: ${state.message}")
             is NewArtworksUiState.Success -> {
                 if(state.listArtwork.isNotEmpty()){
-                    Text(text = "New Arrival", style = MaterialTheme.typography.bodyMedium)
+                    Text(text = "New Arrivals", style = MaterialTheme.typography.bodyMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                 }
                 LazyRow(

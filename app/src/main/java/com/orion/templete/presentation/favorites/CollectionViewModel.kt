@@ -1,19 +1,30 @@
 package com.orion.templete.presentation.favorites
 
+import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.orion.templete.data.local.entity.FavouriteEntity
 import com.orion.templete.data.model.artwork_model.ArtworkDTO
 import com.orion.templete.data.model.favorits.favoritesDTO
+import com.orion.templete.data.network.ApiService
+import com.orion.templete.data.repository.ApiFavouritesRemote
+import com.orion.templete.data.repository.FavouriteRemoval
+import com.orion.templete.data.repository.FavouritesOfflineStore
+import com.orion.templete.data.repository.RemovalOutcome
+import com.orion.templete.work.FavouritesSyncWorker
 import com.orion.templete.domain.repository.ArtworkRepository
 import com.orion.templete.util.ResponseStates
 import com.orion.templete.util.SecureStorage
 import com.orion.templete.util.TrackEvents
+import com.orion.templete.work.FavouriteArtworkDownloadWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -21,7 +32,10 @@ import javax.inject.Inject
 class CollectionViewModel @Inject constructor(
     private val artworkRepository: ArtworkRepository,
     private val secureStorage: SecureStorage,
-    private val trackEvents: TrackEvents
+    private val trackEvents: TrackEvents,
+    private val favouritesOfflineStore: FavouritesOfflineStore,
+    private val apiService: ApiService,
+    @ApplicationContext private val appContext: Context
 ) : ViewModel() {
     var collectionScreenUiState by mutableStateOf<CollectionScreenUiState>(CollectionScreenUiState.Loading)
         private set
@@ -40,8 +54,48 @@ class CollectionViewModel @Inject constructor(
 
     val currentUserId = secureStorage.getUserId()?:""
 
+    /** Artworks whose removal is in flight, so their card shows as busy. */
+    var removingIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /** One-shot message for the collection screen to show. */
+    var removalMessage by mutableStateOf<String?>(null)
+        private set
+
+    fun messageShown() { removalMessage = null }
+
+    /** Removes [artworkId] from the collection [collectionId] only. */
+    fun removeFromCollection(collectionId: String, artworkId: String, collectionName: String = "this collection") {
+        if (artworkId in removingIds) return
+        removingIds = removingIds + artworkId
+        viewModelScope.launch {
+            val outcome = try {
+                FavouriteRemoval(ApiFavouritesRemote(apiService), favouritesOfflineStore).remove(collectionId, artworkId)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                // The screen went away mid-call. Nothing is queued, the card returns, and the sync
+                // settles the row if the server did take the removal.
+                throw c
+            } catch (t: Throwable) {
+                Log.w("OfflineFavourites", "removal failed", t)
+                RemovalOutcome.REFUSED
+            }
+            removingIds = removingIds - artworkId
+            if (outcome == RemovalOutcome.REFUSED) {
+                removalMessage = "Couldn't remove it. Try again."
+                return@launch
+            }
+            (collectionScreenUiState as? CollectionScreenUiState.Success)?.let { current ->
+                collectionScreenUiState = CollectionScreenUiState.Success(current.artwork.filter { it.id != artworkId })
+            }
+            removalMessage = if (outcome == RemovalOutcome.REMOVED) "Removed from $collectionName"
+            else "Removed. It'll sync when you're back online."
+            FavouritesSyncWorker.syncNow(appContext)
+        }
+    }
+
     init {
-        getFavoritesByUserId()
+        // Guests have no collections; skip the call that would 401
+        if (currentUserId.isNotBlank()) getFavoritesByUserId()
     }
 
 
@@ -52,7 +106,9 @@ class CollectionViewModel @Inject constructor(
                     is ResponseStates.Loading -> CollectionScreenUiState.Loading
                     is ResponseStates.Success -> {
                         trackEvents.trackFavoritesViewed(favoriteId)
-                        CollectionScreenUiState.Success(response.data)
+                        // Hide what the user already removed but the server has not confirmed yet
+                        val pending = try { favouritesOfflineStore.pendingRemovals(favoriteId) } catch (t: Throwable) { emptySet() }
+                        CollectionScreenUiState.Success(response.data.filter { a -> a.id?.let { it in pending } != true })
                     }
                     is ResponseStates.Error -> CollectionScreenUiState.Error(response.error)
                 }
@@ -96,20 +152,36 @@ class CollectionViewModel @Inject constructor(
     }
 
     //save to fav
-    fun saveOnFavorites(favoritesId: String, artworkId: String) {
+    fun saveOnFavorites(favoritesId: String, artworkId: String, artwork: ArtworkDTO? = null) {
         viewModelScope.launch {
             artworkRepository.saveOnFavorites(favoritesId, artworkId).collect { response ->
                 addToFavoritesUiState = when (response) {
                     is ResponseStates.Loading -> AddToFavoritesUiState.Loading
                     is ResponseStates.Success -> {
                         Log.d("ErrorUser", "saveOnFavorites: ${response.data}")
+                        mirrorFavouriteOffline(artwork, artworkId, favoritesId, synced = true)
                         AddToFavoritesUiState.Success(response.data)
                     }
                     is ResponseStates.Error -> {
                         Log.d("ErrorUser", "saveOnFavorites: ${response.error}")
+                        // Offline or server down: keep the favourite locally and sync later
+                        mirrorFavouriteOffline(artwork, artworkId, favoritesId, synced = false)
                         AddToFavoritesUiState.Error(response.error)
                     }
                 }
+            }
+        }
+    }
+
+    // Mirror the save into the local favourites store and queue the offline image copy
+    private fun mirrorFavouriteOffline(artwork: ArtworkDTO?, artworkId: String, collectionId: String, synced: Boolean) {
+        viewModelScope.launch {
+            val dto = artwork ?: ArtworkDTO(id = artworkId)
+            try {
+                favouritesOfflineStore.markFavourite(dto, collectionId = collectionId, synced = synced)
+                FavouriteArtworkDownloadWorker.enqueue(appContext, artworkId)
+            } catch (t: Throwable) {
+                Log.w("OfflineFavourites", "mirror failed", t)
             }
         }
     }
@@ -125,7 +197,7 @@ class CollectionViewModel @Inject constructor(
             artworkRepository.getAllFavorites(currentUserId).collect { response ->
                 when (response) {
                     is ResponseStates.Loading -> {}
-                    is ResponseStates.Error -> savedArtworksUiState = SavedArtworksUiState.Error(response.error)
+                    is ResponseStates.Error -> savedArtworksUiState = offlineSavedArtworksFallback(response.error)
                     is ResponseStates.Success -> {
                         val collections = response.data
                         if (collections.isEmpty()) {
@@ -145,13 +217,33 @@ class CollectionViewModel @Inject constructor(
                             }
                         }
                         savedArtworksUiState = if (all.isEmpty() && failed != null) {
-                            SavedArtworksUiState.Error(failed!!)
+                            offlineSavedArtworksFallback(failed!!)
                         } else {
                             SavedArtworksUiState.Success(all.distinctBy { it.id }.asReversed())
                         }
                     }
                 }
             }
+        }
+    }
+
+    // Offline favourites: when the network fails, serve the local Room store
+    private suspend fun offlineSavedArtworksFallback(error: String): SavedArtworksUiState {
+        return try {
+            val local = favouritesOfflineStore.observeFavourites().first().map {
+                ArtworkDTO(
+                    id = it.artworkId,
+                    title = it.title,
+                    artist = it.artist,
+                    imageUrl = it.imageUrl,
+                    image_url_compressed = it.imageUrlCompressed,
+                    canSave = it.canSave,
+                    canSetWallpaper = it.canSetWallpaper
+                )
+            }
+            if (local.isEmpty()) SavedArtworksUiState.Error(error) else SavedArtworksUiState.Success(local)
+        } catch (t: Throwable) {
+            SavedArtworksUiState.Error(error)
         }
     }
 }

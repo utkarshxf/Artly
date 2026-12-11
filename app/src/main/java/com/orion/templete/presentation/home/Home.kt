@@ -50,6 +50,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.orion.templete.util.GuestGate
 import com.orion.templete.data.model.chat.ChatDeepLink
 import com.orion.templete.presentation.address.Address
 import com.orion.templete.presentation.address.InAppShippingAddressScreen
@@ -64,7 +65,7 @@ import com.orion.templete.presentation.chat.inbox.InboxScreen
 import com.orion.templete.presentation.chat.inbox.NewMessageScreen
 import com.orion.templete.presentation.chat.thread.ChatThreadScreen
 import com.orion.templete.presentation.profile.common.signOutOfChat
-import com.orion.templete.presentation.reels.ReelsComingSoonScreen
+import com.orion.templete.presentation.reels.ReelsScreen
 import com.orion.templete.presentation.search.SearchScreen
 import com.orion.templete.presentation.swipe.SwipeScreen
 import com.orion.templete.presentation.artwork_detail.ArtworkDetailScreen
@@ -139,7 +140,7 @@ fun Home(
     }
     NavHost (
         navController = navController,
-        startDestination = Screens.Swipe.route,
+        startDestination = Screens.Reels.route,
         modifier = Modifier.padding(bottom = bottomPadding)
     ){
         composable(Screens.Swipe.route) { entry ->
@@ -147,6 +148,7 @@ fun Home(
                 navController.currentBackStackEntry?.savedStateHandle?.set(key = "artworkId", value = data.id)
                 navController.navigate(Screens.ArtworkDetail.route)
             }, onChatClick = {
+                if (GuestGate.check(context)) return@SwipeScreen
                 if (entry.isTopOf(navController)) navController.navigate(Screens.RecentChats.route)
             })
         }
@@ -168,7 +170,18 @@ fun Home(
             }
         }
         composable(Screens.Reels.route) {
-            ReelsComingSoonScreen()
+            ReelsScreen(hiltViewModel(), onOpenArtwork = { data->
+                navController.currentBackStackEntry?.savedStateHandle?.set(key = "artworkId", value = data.id)
+                navController.navigate(Screens.ArtworkDetail.route)
+            })
+        }
+        composable(Screens.ReelsFlow.route) {
+            val reelsMode = navController.previousBackStackEntry?.savedStateHandle?.get<String>("reelsMode")
+            val reelsRefId = navController.previousBackStackEntry?.savedStateHandle?.get<String>("reelsRefId")
+            ReelsScreen(hiltViewModel(), reelsMode = reelsMode, reelsRefId = reelsRefId, onOpenArtwork = { data->
+                navController.currentBackStackEntry?.savedStateHandle?.set(key = "artworkId", value = data.id)
+                navController.navigate(Screens.ArtworkDetail.route)
+            })
         }
         composable(Screens.Search.route) {
             SearchScreen(navController , searchScreenViewModel)
@@ -381,11 +394,12 @@ fun Home(
             ) {
                 val navigationItems = BottomNavigationItem().bottomNavigationItems()
                 navigationItems.forEachIndexed { index, navigationItem ->
-                    if (index != navigationItems.size / 2 || !isArtist) {
-                        if(index == 2 && !isArtist){
-                            // Skip the middle item if not an artist
-                            return@forEachIndexed
-                        }
+                    // No early returns in this loop: returning mid-composition leaves the composer
+                    // group stack unbalanced; emit a zero-size placeholder for the skipped slot
+                    if (index == 2 && !isArtist) {
+                        // Skip the middle item if not an artist
+                        Spacer(modifier = Modifier)
+                    } else if (index != navigationItems.size / 2 || !isArtist) {
 
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -460,6 +474,7 @@ fun Home(
         },
         onBecomeArtist = {
             swipeViewModel.dismissBecomeArtist()
+            if (GuestGate.check(context)) return@BecomeArtistBottomSheet
             navController.navigate(Screens.ArtistRegister.route)
         }
     )

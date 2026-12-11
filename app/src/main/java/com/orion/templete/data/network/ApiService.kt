@@ -41,12 +41,36 @@ import retrofit2.http.Body
 import retrofit2.http.Field
 import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface ApiService {
+    /**
+     * Story text for one artwork in one language (backend translates on demand, cached server-side).
+     * 503 = story service quota used up -> fall back to on-device TTS.
+     */
+    @GET("story/{artworkId}")
+    suspend fun getStoryText(
+        @Path("artworkId") artworkId: String,
+        @Query("lang") lang: String,
+        @Query("region") region: String
+    ): Response<com.orion.templete.data.model.story_model.StoryTextResponse>
+
+    /**
+     * Narrated audio (WAV) for one artwork's story. voice omitted = backend default.
+     * 503 = quota used up -> fall back to on-device TTS.
+     */
+    @GET("story/{artworkId}/audio")
+    suspend fun getStoryAudio(
+        @Path("artworkId") artworkId: String,
+        @Query("lang") lang: String,
+        @Query("region") region: String,
+        @Query("voice") voice: String? = null
+    ): Response<ResponseBody>
+
     @GET("artwork")
     suspend fun getAllArtworks(): retrofit2.Response<ArtworkDTO>
 
@@ -96,7 +120,14 @@ interface ApiService {
     suspend fun forgetPassword(@Body request: ForgetPasswordRequest): retrofit2.Response<LoginResponseDTO>
 
     @GET("artwork/recommend")
-    suspend fun paginationArtwork(@Query("userId") userId: String ,@Query("skip") skip: Int , @Query("limit") limit:Int):retrofit2.Response<List<ArtworkDTO>>
+    suspend fun paginationArtwork(@Query("userId") userId: String ,@Query("skip") skip: Int , @Query("limit") limit:Int, @Query("country") country: String?):retrofit2.Response<List<ArtworkDTO>>
+
+    @GET("geo/country")
+    suspend fun geoCountry(@Header("X-Device-Country") deviceCountry: String): retrofit2.Response<GeoCountryResponse>
+
+    // Marks an artwork as seen so the recommendation feed stops repeating it
+    @POST("artwork/{artworkId}/view/{userId}")
+    suspend fun viewArtwork(@Path("artworkId") artworkId: String, @Path("userId") userId: String): retrofit2.Response<Unit>
 
     @PUT("artwork/user/like/{artworkId}/{userId}")
     suspend fun likeArtwork(@Path("artworkId") artworkId: String, @Path("userId") userId: String): Response<Unit>
@@ -230,6 +261,15 @@ interface ApiService {
     ): Response<Unit>
 
     /**
+     * Remove an artwork from a favourites collection (backend: favorites-api removeArtworkFromFavorites)
+     */
+    @PUT("/favorites/{id}/artwork/{artworkId}/remove-artwork")
+    suspend fun removeArtworkFromFavorites(
+        @Path("id") id: String,
+        @Path("artworkId") artworkId: String
+    ): Response<Unit>
+
+    /**
      * Get artworks by artist ID
      */
     @GET("/artist/getArtworkByArtistId")
@@ -268,7 +308,8 @@ interface ApiService {
     suspend fun getPopularArtworks(
         @Query("userId") userId: String,
         @Query("skip") skip: Int = 0,
-        @Query("limit") limit: Int = 4
+        @Query("limit") limit: Int = 4,
+        @Query("country") country: String? = null
     ): Response<List<ArtworkDTO>>
 
     @GET("artwork/new-arrivals")

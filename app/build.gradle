@@ -21,6 +21,12 @@ android {
     namespace 'com.orion.templete'
     compileSdk 36
 
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+        }
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             release {
@@ -36,8 +42,8 @@ android {
         applicationId "com.orion.templete"
         minSdk 24
         targetSdk 36
-        versionCode 26
-        versionName "2.6.0"
+        versionCode 43
+        versionName "2.8.8"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -46,9 +52,13 @@ android {
         // Calls (Agora) ship big native libraries per ABI. Every phone the Play Store serves is ARM; x86 would
         // only add ~100 MB to the bundle for emulators (which run the ARM build through translation).
         ndk {
-            abiFilters "arm64-v8a", "armeabi-v7a"
-            // Local emulator builds only (x86_64 images): gradlew assembleDebug -PemulatorAbi
-            if (project.hasProperty('emulatorAbi')) abiFilters "x86_64"
+            // Emulator builds only (x86_64 images): gradlew assembleDebug -PemulatorAbi
+            // abiFilters is additive, so the ARM ABIs are simply not added in that case.
+            if (project.hasProperty('emulatorAbi')) {
+                abiFilters "x86_64"
+            } else {
+                abiFilters "arm64-v8a", "armeabi-v7a"
+            }
         }
     }
 
@@ -73,7 +83,7 @@ android {
     }
     composeOptions {
         // Match current Kotlin (1.9.0) → Compose Compiler 1.5.0 per compatibility table
-        kotlinCompilerExtensionVersion '1.5.0'
+        kotlinCompilerExtensionVersion '1.5.14'
     }
     packagingOptions {
         resources {
@@ -82,6 +92,14 @@ android {
         jniLibs {
             // Stored uncompressed and page-aligned (16 KB page-size devices)
             useLegacyPackaging false
+            // The hosted-device build has to fit the device service's upload limit, and the call SDK's
+            // native libraries are 41 MB of it. Calls are not part of that check.
+            if (project.hasProperty('emulatorAbi')) {
+                excludes += '**/libagora*.so'
+                excludes += '**/libaosl*.so'
+                excludes += '**/libvideo_enc.so'
+                excludes += '**/libvideo_dec.so'
+            }
         }
     }
 
@@ -140,6 +158,11 @@ dependencies {
 
     //Testing
     testImplementation 'junit:junit:4.13.2'
+    // Host tests for the four verified features (no emulator)
+    testImplementation 'org.robolectric:robolectric:4.12.2'
+    testImplementation 'androidx.test:core-ktx:1.5.0'
+    testImplementation 'androidx.work:work-testing:2.9.1'
+    testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1'
     androidTestImplementation 'androidx.test.ext:junit:1.1.5'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
 
@@ -151,6 +174,7 @@ dependencies {
 
     implementation 'androidx.browser:browser:1.8.0'
     implementation 'com.google.android.play:integrity:1.4.0'
+    implementation 'com.google.android.play:review-ktx:2.0.2'
 
     //Jetpack Navigation Component
     implementation 'androidx.legacy:legacy-support-v4:1.0.0'
@@ -192,6 +216,9 @@ dependencies {
     implementation "androidx.room:room-ktx:$room_version"
     kapt "androidx.room:room-compiler:$room_version"
 
+    // Offline favourites: background downloads with network/storage constraints
+    implementation "androidx.work:work-runtime-ktx:2.9.1"
+
     implementation 'com.github.freshworks:freshchat-android:6.3.8'
 
     /**Ucrop**/
@@ -201,5 +228,4 @@ dependencies {
     implementation("com.mixpanel.android:mixpanel-android:7.+")
 
     // Facebook SDK
-    implementation 'com.facebook.android:facebook-android-sdk:latest.release'
 }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -33,7 +34,6 @@ fun CollectionArtworksScreen(
     viewModel: CollectionViewModel = hiltViewModel(),
     modifier: Modifier = Modifier
 ) {
-    var showMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.getArtworkByFavoriteId(collectionId)
@@ -70,6 +70,10 @@ fun CollectionArtworksScreen(
                 collection = collectionDetail,
                 onBackClick = onBackClick,
                 onArtworkClick = onArtworkClick,
+                removingIds = viewModel.removingIds,
+                message = viewModel.removalMessage,
+                onMessageShown = viewModel::messageShown,
+                onRemove = { artwork -> artwork.id?.let { viewModel.removeFromCollection(collectionId, it) } },
                 modifier = modifier
             )
         }
@@ -82,11 +86,32 @@ private fun CollectionContent(
     collection: CollectionDetail,
     onBackClick: () -> Unit,
     onArtworkClick: (ArtworkDTO) -> Unit,
+    removingIds: Set<String> = emptySet(),
+    message: String? = null,
+    onMessageShown: () -> Unit = {},
+    onRemove: (ArtworkDTO) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf<ArtworkDTO?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+            onMessageShown()
+        }
+    }
+    confirmRemove?.let { artwork ->
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            title = { Text("Remove from this collection?") },
+            text = { Text("It will only be removed from this collection. It stays in any other collection that has it.") },
+            confirmButton = { TextButton(onClick = { confirmRemove = null; onRemove(artwork) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } }
+        )
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -106,21 +131,6 @@ private fun CollectionContent(
                     IconButton(onClick = onBackClick) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back")
                     }
-                },
-                actions = {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More options")
-                    }
-                    CollectionMoreMenu(
-                        showMenu = showMenu,
-                        onDismiss = { showMenu = false },
-                        onRename = { /* Handle rename */ },
-                        onShare = { /* Handle share */ },
-                        onDownload = { /* Handle download */ },
-                        onAddToAlbum = { /* Handle add to album */ },
-                        onRemoveFromSaved = { /* Handle remove from saved */ },
-                        onDelete = { /* Show delete confirmation dialog */ }
-                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -142,7 +152,9 @@ private fun CollectionContent(
             items(collection.artworks) { artwork ->
                 ArtworkCard(
                     artwork = artwork,
-                    onClick = { onArtworkClick(artwork) }
+                    onClick = { onArtworkClick(artwork) },
+                    removing = artwork.id?.let { it in removingIds } == true,
+                    onRemove = { confirmRemove = artwork }
                 )
             }
         }
@@ -154,13 +166,17 @@ private fun CollectionContent(
 private fun ArtworkCard(
     artwork: ArtworkDTO,
     onClick: () -> Unit,
+    removing: Boolean = false,
+    onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    var cardMenu by remember { mutableStateOf(false) }
     Card(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(1f),
+            .aspectRatio(1f)
+            .alpha(if (removing) 0.5f else 1f),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
         ),
@@ -173,6 +189,23 @@ private fun ArtworkCard(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
+
+            if (onRemove != null) {
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    IconButton(onClick = { cardMenu = true }, enabled = !removing) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "More options for " + (artwork.title ?: "artwork")
+                        )
+                    }
+                    DropdownMenu(expanded = cardMenu, onDismissRequest = { cardMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Remove from this collection") },
+                            onClick = { cardMenu = false; onRemove() }
+                        )
+                    }
+                }
+            }
 
             // Gradient overlay for text visibility
             Surface(
