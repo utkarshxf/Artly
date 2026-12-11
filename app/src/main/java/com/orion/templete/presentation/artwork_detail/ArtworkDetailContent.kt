@@ -994,14 +994,8 @@ private fun ParallaxToolbar(
         CircularButton(R.drawable.ic_arrow_back){
             navController.popBackStack()
         }
-        CircularButton(if (isLiked.value == true) R.drawable.ic_favorite_filled else R.drawable.ic_favorite ,  tint = if (isLiked.value == true) MaterialTheme.colorScheme.error else LocalContentColor.current ){
-            if(isLiked.value == true){
-                artworkDTO.id?.let { vm.unLikeArtwork(it) }
-            }else{
-                artworkDTO.id?.let { vm.likeArtwork(it) }
-            }
-            isLiked.value = !isLiked.value!!
-        }
+        // The like lives in the action row below the image, next to its count.
+        // One control per action, so the heart that used to sit on the image is gone.
     }
 }
 
