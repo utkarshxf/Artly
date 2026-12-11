@@ -435,10 +435,6 @@ fun BasicInfo(
         if (artworkDetailsDTO.canSetWallpaper == true) {
             SetWallpaperAction(artworkDetailsDTO, viewModel)
         }
-        // High-res download to the gallery, public-domain works only (server-gated)
-        if (artworkDetailsDTO.canSave == true) {
-            DownloadToGalleryAction(artworkDetailsDTO, viewModel)
-        }
     }
     if (showSavedFolders){
         BottomSheet(onDismiss = { showSavedFolders = false }) {
@@ -859,73 +855,6 @@ fun SetWallpaperAction(artwork: ArtworkDTO, viewModel: ArtworkDetailViewModel?) 
             text = { Text("Setting the wallpaper downloads a high-resolution image and may use 20-50 MB of data.") },
             confirmButton = {
                 TextButton(onClick = { showMeteredDialog = false; startSetWallpaper() }) { Text("Continue") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showMeteredDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-}
-
-@Composable
-fun DownloadToGalleryAction(artwork: ArtworkDTO, viewModel: ArtworkDetailViewModel?) {
-    val context = LocalContext.current
-    var showMeteredDialog by remember { mutableStateOf(false) }
-    val saveState = viewModel?.saveImageUiState
-
-    fun startDownload() {
-        val url = artwork.imageUrl ?: return
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return // permission launcher below handles this path
-        }
-        viewModel?.saveImageToGallery(url, artwork.title)
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startDownload()
-        else Toast.makeText(context, "Storage permission is needed to save the image", Toast.LENGTH_SHORT).show()
-    }
-
-    val onDownloadClick = {
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        } else {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            if (cm?.isActiveNetworkMetered == true) showMeteredDialog = true else startDownload()
-        }
-    }
-
-    if (saveState is SaveImageUiState.Saving) {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp))
-    } else {
-        InfoColumn(R.drawable.ic_download, "Download") { onDownloadClick() }
-    }
-
-    LaunchedEffect(saveState) {
-        when (saveState) {
-            is SaveImageUiState.Saved -> {
-                Toast.makeText(context, "Saved to gallery", Toast.LENGTH_SHORT).show()
-                viewModel?.resetSaveImageState()
-            }
-            is SaveImageUiState.Error -> {
-                Toast.makeText(context, saveState.message, Toast.LENGTH_LONG).show()
-                viewModel?.resetSaveImageState()
-            }
-            else -> {}
-        }
-    }
-
-    if (showMeteredDialog) {
-        AlertDialog(
-            onDismissRequest = { showMeteredDialog = false },
-            title = { Text("Download on mobile data?") },
-            text = { Text("This is a high-resolution image and may use 20-50 MB of data.") },
-            confirmButton = {
-                TextButton(onClick = { showMeteredDialog = false; startDownload() }) { Text("Download") }
             },
             dismissButton = {
                 TextButton(onClick = { showMeteredDialog = false }) { Text("Cancel") }
