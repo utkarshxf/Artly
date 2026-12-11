@@ -32,3 +32,20 @@ workflows:
           echo "MANIFEST_CHECK_DONE"
     artifacts:
       - app/build/intermediates/**/release/**/AndroidManifest.xml
+
+  artistry-release-aab:
+    name: Artistry release AAB (unsigned; signing stays with the owner)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      java: 17
+    scripts:
+      - name: Assemble the release bundle
+        script: |
+          set -e
+          ./gradlew :app:bundleRelease --no-daemon --stacktrace
+          echo "--- bundle outputs"
+          ls -l app/build/outputs/bundle/release/
+    artifacts:
+      - app/build/outputs/bundle/release/*.aab
+      - app/build/outputs/mapping/release/**

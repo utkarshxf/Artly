@@ -42,8 +42,8 @@ android {
         applicationId "com.orion.templete"
         minSdk 24
         targetSdk 36
-        versionCode 42
-        versionName "2.8.7"
+        versionCode 43
+        versionName "2.8.8"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
