@@ -20,6 +20,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -353,6 +356,7 @@ fun Description(artworkDetailsDTO: ArtworkDTO) {
 }
 
 @RequiresApi(Build.VERSION_CODES.O)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BasicInfo(
     artworkDetailsDTO: ArtworkDTO,
@@ -370,11 +374,12 @@ fun BasicInfo(
     // MVVM: Collect artwork stats from ViewModel
     val artworkStatsState by viewModel?.artworkStatsUiState?.collectAsState() ?: remember { mutableStateOf(ArtworkStatsUiState.Loading) }
 
-    Row(
+    FlowRow(
         horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp)
+            .padding(top = 16.dp, start = 16.dp, end = 16.dp)
     ) {
         // MVVM: Display likes from API stats
         when (artworkStatsState) {
@@ -714,11 +719,14 @@ private fun CommentItem(comment: GetCommentsDTO) {
 private fun ShareToChatAction(onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.clickable(
-            onClickLabel = "Send to a chat",
-            role = Role.Button,
-            onClick = onClick
-        )
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp)
+            .clickable(
+                onClickLabel = "Send to a chat",
+                role = Role.Button,
+                onClick = onClick
+            )
     ) {
         Icon(
             imageVector = PaperPlaneIcon,
@@ -726,8 +734,14 @@ private fun ShareToChatAction(onClick: () -> Unit) {
             tint = if (isSystemInDarkTheme()) Color.White else Color.Black,
             modifier = Modifier.size(24.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = "Share", fontWeight = Bold)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "Share",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -851,28 +865,52 @@ fun SetWallpaperAction(artwork: ArtworkDTO, viewModel: ArtworkDetailViewModel?) 
 
 @Composable
 fun InfoColumn(@DrawableRes iconResource: Int, text: String , onClick: () -> Unit ={}) {
-    Row(verticalAlignment = Alignment.CenterVertically , modifier = Modifier.clickable { onClick() }) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp)
+            .clickable { onClick() }
+    ) {
         Icon(
             painter = (painterResource(id = iconResource)),
             contentDescription = null,
             tint =  if(isSystemInDarkTheme()) Color.White else Color.Black,
             modifier = Modifier.size(24.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = text, fontWeight = Bold)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 @Composable
 fun ClickableIcon(@DrawableRes iconResource: Int, text: String, tint: Color = LocalContentColor.current , onClick: () -> Unit = {}) {
-    Row(verticalAlignment = Alignment.CenterVertically , modifier = Modifier.clickable { onClick() }) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp)
+            .clickable { onClick() }
+    ) {
         Icon(
             painter = (painterResource(id = iconResource)),
             contentDescription = null,
             modifier = Modifier.size(24.dp),
             tint = tint
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = text, fontWeight = Bold)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
