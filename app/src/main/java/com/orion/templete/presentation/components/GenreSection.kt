@@ -1,6 +1,7 @@
 package com.orion.templete.presentation.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -16,7 +17,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun GenreSection(medium: String? = null) {
     LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp)
     ) {
         items(listOf(medium)) { genre ->
             if (genre != null) {
