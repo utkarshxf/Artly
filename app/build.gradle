@@ -92,6 +92,14 @@ android {
         jniLibs {
             // Stored uncompressed and page-aligned (16 KB page-size devices)
             useLegacyPackaging false
+            // The hosted-device build has to fit the device service's upload limit, and the call SDK's
+            // native libraries are 41 MB of it. Calls are not part of that check.
+            if (project.hasProperty('emulatorAbi')) {
+                excludes += '**/libagora*.so'
+                excludes += '**/libaosl*.so'
+                excludes += '**/libvideo_enc.so'
+                excludes += '**/libvideo_dec.so'
+            }
         }
     }
 
