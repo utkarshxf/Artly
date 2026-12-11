@@ -49,3 +49,19 @@ workflows:
     artifacts:
       - app/build/outputs/bundle/release/*.aab
       - app/build/outputs/mapping/release/**
+
+  artistry-debug-apk:
+    name: Artistry debug APK for device checks (debug key, never for Play)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Assemble the debug APK
+        script: |
+          set -e
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          echo "--- apk outputs"
+          ls -l app/build/outputs/apk/debug/
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
