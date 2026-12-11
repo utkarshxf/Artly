@@ -76,7 +76,7 @@ workflows:
       - name: Assemble a single-ABI debug APK for the hosted device
         script: |
           set -e
-          ./gradlew :app:assembleDebug -Pandroid.injected.build.abi=x86_64 --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug -PemulatorAbi --no-daemon --stacktrace
           echo "--- apk outputs"
           ls -l app/build/outputs/apk/debug/
     artifacts:
