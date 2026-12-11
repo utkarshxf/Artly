@@ -53,8 +53,12 @@ android {
         // only add ~100 MB to the bundle for emulators (which run the ARM build through translation).
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
-            // Local emulator builds only (x86_64 images): gradlew assembleDebug -PemulatorAbi
-            if (project.hasProperty('emulatorAbi')) abiFilters "x86_64"
+            // Emulator builds only (x86_64 images): gradlew assembleDebug -PemulatorAbi
+            // abiFilters is additive, so the ARM ABIs have to be cleared or all three ship.
+            if (project.hasProperty('emulatorAbi')) {
+                clearAbiFilters()
+                abiFilters "x86_64"
+            }
         }
     }
 
