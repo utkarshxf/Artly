@@ -111,16 +111,14 @@ fun Home(
     val context = LocalContext.current
     val secureStorage = remember { SecureStorage(context) }
 
-    val screens = listOf(
-        Screens.Profile,
-        Screens.UploadImageScreen,
-        Screens.Reels,
-        Screens.Search,
-        Screens.Swipe,
-    )
+    // Derived from the bar itself so the two lists cannot drift apart: adding or replacing a
+    // slot in BottomNavigationItem is enough for the bar to stay visible on that screen.
+    val screens = remember {
+        BottomNavigationItem().bottomNavigationItems().map { it.route }.toSet()
+    }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-    val bottomBarDestination = screens.any { it.route == currentDestination?.route }
+    val bottomBarDestination = currentDestination?.route in screens
     val bottomPadding = if (!bottomBarDestination) 0.dp else ButtonHeight
     val collectionViewModel: CollectionViewModel = hiltViewModel()
     val swipeViewModel: SwipeScreenViewModel = hiltViewModel()
@@ -419,7 +417,7 @@ fun Home(
                             ) {
                                 Icon(
                                     painterResource(id = navigationItem.icon),
-                                    contentDescription = null,
+                                    contentDescription = navigationItem.label,
                                     tint = if (navigationItem.route == currentDestination?.route) {
                                         if (isSystemInDarkTheme()) Color.White else Color.Black
                                     } else Color.Gray,
