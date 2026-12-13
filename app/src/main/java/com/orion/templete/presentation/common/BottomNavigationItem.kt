@@ -21,8 +21,8 @@ data class BottomNavigationItem(
                 route = Screens.UploadImageScreen.route
             ),
             BottomNavigationItem(
-                icon = R.drawable.search_24px,
-                route = Screens.Search.route
+                icon = R.drawable.ic_favorite,
+                route = Screens.FavoritesScreen.route
             ),
             BottomNavigationItem(
                 icon = R.drawable.ic_profile,
