@@ -122,7 +122,6 @@ fun Home(
     val bottomPadding = if (!bottomBarDestination) 0.dp else ButtonHeight
     val collectionViewModel: CollectionViewModel = hiltViewModel()
     val swipeViewModel: SwipeScreenViewModel = hiltViewModel()
-    val searchScreenViewModel: SearchScreenViewModel = hiltViewModel()
     val profileScreenViewModel = hiltViewModel<ProfileScreenViewModel>()
 
     // Only a rejected session means "log in again". Offline / backend waking up / 5xx must not log the
@@ -182,6 +181,10 @@ fun Home(
             })
         }
         composable(Screens.Search.route) {
+            // search_route is unreachable from the bar now that Favorites holds that slot; the
+            // owner is describing a new feature for it. The view model is created here so its
+            // startup network calls only happen if the screen is ever opened.
+            val searchScreenViewModel: SearchScreenViewModel = hiltViewModel()
             SearchScreen(navController , searchScreenViewModel)
         }
         composable(Screens.ArtView.route){
