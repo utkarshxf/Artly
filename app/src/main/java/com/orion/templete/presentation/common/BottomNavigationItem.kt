@@ -4,7 +4,8 @@ import com.orion.templete.R
 
 data class BottomNavigationItem(
     val icon : Int = R.drawable.ic_profile,
-    val route : String = ""
+    val route : String = "",
+    val label : String? = null
 ) {
     fun bottomNavigationItems() : List<BottomNavigationItem> {
         return listOf(
@@ -21,8 +22,9 @@ data class BottomNavigationItem(
                 route = Screens.UploadImageScreen.route
             ),
             BottomNavigationItem(
-                icon = R.drawable.search_24px,
-                route = Screens.Search.route
+                icon = R.drawable.ic_save,
+                route = Screens.FavoritesScreen.route,
+                label = "Favorites"
             ),
             BottomNavigationItem(
                 icon = R.drawable.ic_profile,
