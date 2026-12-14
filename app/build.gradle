@@ -64,7 +64,11 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            // R8 on: Play flags this build as effectively unobfuscated (3% obfuscation, DEX optimisation warning on
+            // release 44). Shrinking stays off for now so the first R8 build changes one thing, not two; the keep
+            // rules in proguard-rules.pro are written for what this app actually reflects over.
+            minifyEnabled true
+            shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
