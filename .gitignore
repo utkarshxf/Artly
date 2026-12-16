@@ -27,3 +27,7 @@ pubsub-debug.log
 # release signing secrets
 keystore.properties
 *.jks
+
+# JVM crash logs (never commit these; they can carry paths and memory dumps)
+hs_err_pid*.log
+replay_pid*.log
