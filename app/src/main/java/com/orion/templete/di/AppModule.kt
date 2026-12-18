@@ -12,6 +12,7 @@ import com.google.firebase.storage.FirebaseStorage
 import com.orion.templete.data.call.CallManagerImpl
 import com.orion.templete.data.chat.ChatSessionImpl
 import com.orion.templete.data.network.ApiService
+import com.orion.templete.data.network.ColdStartRetryInterceptor
 import com.orion.templete.data.network.ApiService.Companion.baseurl
 import com.orion.templete.data.repository.uploadRepositoryImplementation
 import com.orion.templete.data.repository.ArtistRepositoryImplementation
@@ -65,6 +66,8 @@ object  AppModule {
                 val newRequest = newRequestBuilder.build()
                 chain.proceed(newRequest)
             }
+            // One retry for the cold start after idle, so the first open of the day does not land on the error screen
+            .addInterceptor(ColdStartRetryInterceptor())
             .build()
     }
 
