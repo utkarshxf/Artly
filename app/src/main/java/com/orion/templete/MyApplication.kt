@@ -33,6 +33,10 @@ class MyApplication: Application() {
         // Country detection for the geo-ranked feed + default narration language (v2.8.4):
         // cached instantly, refreshed from the backend on every launch.
         com.orion.templete.util.GeoCountry.init(this)
+
+        // Install attribution: read once on first launch, never blocks startup (see InstallAttribution)
+        com.orion.templete.util.InstallAttribution.init(this)
+        com.orion.templete.util.InstallAttribution.start(this, com.orion.templete.data.network.ApiService.baseurl)
         com.orion.templete.util.GeoCountry.refresh(com.orion.templete.data.network.ApiService.baseurl)
 
         // Initialize FreshChat
