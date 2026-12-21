@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -73,6 +74,8 @@ fun ThreadMessageOverlay(
     onReact: (emoji: String?) -> Unit,
     onReply: () -> Unit,
     onCopy: () -> Unit,
+    onEdit: () -> Unit,
+    onSaveSticker: () -> Unit,
     onUnsend: () -> Unit,
     onRetry: () -> Unit,
     onDeleteLocal: () -> Unit,
@@ -136,6 +139,8 @@ fun ThreadMessageOverlay(
                 colors = colors,
                 onReply = onReply,
                 onCopy = onCopy,
+                onEdit = onEdit,
+                onSaveSticker = onSaveSticker,
                 onUnsend = onUnsend,
                 onRetry = onRetry,
                 onDeleteLocal = onDeleteLocal,
@@ -233,6 +238,8 @@ private fun ActionsCard(
     colors: ThreadColors,
     onReply: () -> Unit,
     onCopy: () -> Unit,
+    onEdit: () -> Unit,
+    onSaveSticker: () -> Unit,
     onUnsend: () -> Unit,
     onRetry: () -> Unit,
     onDeleteLocal: () -> Unit,
@@ -261,6 +268,13 @@ private fun ActionsCard(
             } else {
                 if (message.canReact) add(MenuAction("Reply", ThreadIcons.Reply, destructive = false, onReply))
                 if (message.copyText != null) add(MenuAction("Copy", ThreadIcons.Copy, destructive = false, onCopy))
+                // Decided when the menu opens: a text of mine can be edited for 15 minutes after sending
+                if (message.canEdit(System.currentTimeMillis())) {
+                    add(MenuAction("Edit", Icons.Filled.Edit, destructive = false, onEdit))
+                }
+                if (message.savableStickerUrl != null) {
+                    add(MenuAction("Add to stickers", ThreadIcons.Sticker, destructive = false, onSaveSticker))
+                }
                 if (message.mine && message.canReact) {
                     add(MenuAction("Unsend", ThreadIcons.Unsend, destructive = true, onUnsend))
                 }

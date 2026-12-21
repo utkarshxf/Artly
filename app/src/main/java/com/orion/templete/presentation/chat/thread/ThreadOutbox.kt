@@ -4,6 +4,7 @@ import android.util.Log
 import com.orion.templete.data.model.chat.MessagePreview
 import com.orion.templete.data.model.chat.OutgoingMessage
 import com.orion.templete.domain.repository.chat.ChatRepository
+import com.orion.templete.domain.repository.chat.StickerRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,7 @@ import javax.inject.Singleton
 @Singleton
 class ThreadOutbox @Inject constructor(
     private val repository: ChatRepository,
+    private val stickers: StickerRepository,
 ) {
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
@@ -142,6 +144,15 @@ class ThreadOutbox @Inject constructor(
         is ThreadLocalContent.Text -> OutgoingMessage.Text(content.text, item.replyTo)
         is ThreadLocalContent.Like -> OutgoingMessage.Like(item.replyTo)
         is ThreadLocalContent.Artwork -> OutgoingMessage.Artwork(content.artwork, item.replyTo)
+        is ThreadLocalContent.Sticker -> {
+            val ready = item.uploaded ?: resolveSticker(item, content)
+            OutgoingMessage.Sticker(
+                url = ready.url,
+                width = ready.width.takeIf { it > 0 },
+                height = ready.height.takeIf { it > 0 },
+                replyTo = item.replyTo,
+            )
+        }
         is ThreadLocalContent.Image -> {
             val uploaded = item.uploaded ?: upload(item, content)
             OutgoingMessage.Image(
@@ -170,6 +181,17 @@ class ThreadOutbox @Inject constructor(
         previews[url] = item.previewKey
         update(item.localId) { it.copy(uploaded = uploaded, phase = ThreadLocalPhase.Sending) }
         return uploaded
+    }
+
+    // A sticker is sent by its URL. One that is not in the account yet is uploaded now, ahead of the stickers
+    // still waiting for their turn.
+    private suspend fun resolveSticker(item: ThreadOutgoing, content: ThreadLocalContent.Sticker): ThreadUploadedImage {
+        val url = stickers.urlFor(content.sticker)
+        val ready = ThreadUploadedImage(url, content.sticker.width, content.sticker.height)
+        // The row keeps showing the picture it already has while the sent copy loads
+        previews[url] = item.previewKey
+        update(item.localId) { it.copy(uploaded = ready) }
+        return ready
     }
 
     // The first message creates the conversation; concurrent sends must not both try to create it

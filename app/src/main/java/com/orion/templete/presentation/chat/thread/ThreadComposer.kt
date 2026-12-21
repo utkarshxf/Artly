@@ -49,25 +49,30 @@ import androidx.compose.ui.unit.sp
 import com.orion.templete.presentation.chat.components.ChatBlue
 import com.orion.templete.presentation.chat.components.ChatOwnBubbleBrush
 
-// "Replying to …" bar above the composer
+// The bar above the composer: "Replying to …", or "Edit message" with the text being edited
 @Immutable
 data class ThreadReplyDraftUi(val title: String, val preview: String)
 
-// Instagram composer: gradient camera/gallery button, multiline pill field, and either
-// gallery + ❤️ (empty field) or a blue "Send" (text typed). Reply bar slides in above it.
+// Instagram composer: gradient camera button (takes a photo), multiline pill field, and either
+// gallery + stickers + ❤️ (empty field) or a blue "Send" (text typed). Reply bar slides in above it.
 @Composable
 fun ThreadComposer(
     text: String,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
     onLike: () -> Unit,
+    onOpenCamera: () -> Unit,
     onPickPhoto: () -> Unit,
+    onOpenStickers: () -> Unit,
     reply: ThreadReplyDraftUi?,
     onCancelReply: () -> Unit,
     colors: ThreadColors,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    // The field holds a sent message being edited: the bar above says so (pass it as `reply`), the action reads
+    // "Save", and nothing else can be sent meanwhile
+    editing: Boolean = false,
 ) {
     val hasText = text.isNotBlank()
     Column(
@@ -97,24 +102,28 @@ fun ThreadComposer(
                 .padding(start = 4.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Gradient camera button (opens the photo picker)
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 4.dp)
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(ChatOwnBubbleBrush)
-                    .clickable(enabled = enabled, onClickLabel = "Send a photo", role = Role.Button, onClick = onPickPhoto),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = ThreadIcons.Camera,
-                    contentDescription = "Send a photo",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
+            if (editing) {
+                Spacer(Modifier.width(12.dp))
+            } else {
+                // Gradient camera button: takes a photo (the gallery has its own button on the right)
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = 4.dp)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(ChatOwnBubbleBrush)
+                        .clickable(enabled = enabled, onClickLabel = "Take a photo", role = Role.Button, onClick = onOpenCamera),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ThreadIcons.Camera,
+                        contentDescription = "Take a photo",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
             }
-            Spacer(Modifier.width(8.dp))
             val textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontSize = 15.sp,
                 lineHeight = 20.sp,
@@ -146,15 +155,16 @@ fun ThreadComposer(
                     }
                 },
             )
-            if (hasText) {
+            if (hasText || editing) {
                 Text(
-                    text = "Send",
-                    color = ChatBlue,
+                    text = if (editing) "Save" else "Send",
+                    // An edit can't be saved as an empty message
+                    color = if (hasText) ChatBlue else colors.secondary,
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable(enabled = enabled, role = Role.Button, onClick = onSend)
+                        .clickable(enabled = enabled && hasText, role = Role.Button, onClick = onSend)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 )
             } else {
@@ -162,6 +172,14 @@ fun ThreadComposer(
                     Icon(
                         imageVector = ThreadIcons.Gallery,
                         contentDescription = "Gallery",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                IconButton(onClick = onOpenStickers, enabled = enabled, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = ThreadIcons.Sticker,
+                        contentDescription = "Stickers",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp),
                     )

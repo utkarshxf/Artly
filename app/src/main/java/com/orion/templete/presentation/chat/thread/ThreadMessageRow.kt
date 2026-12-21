@@ -236,6 +236,19 @@ fun ThreadMessageRow(
                     onClick = { callbacks.onReplyQuoteClick(current) },
                 )
             }
+            if (message.edited) {
+                // Above the bubble, on its side (past the avatar column for the other person's messages)
+                Text(
+                    text = "Edited",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = colors.secondary,
+                    modifier = Modifier.padding(
+                        start = if (message.mine) 0.dp else ThreadDimens.AvatarSize + ThreadDimens.AvatarGap + 12.dp,
+                        end = if (message.mine) 12.dp else 0.dp,
+                        bottom = 2.dp,
+                    ),
+                )
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 if (!message.mine) {
                     Box(modifier = Modifier.size(ThreadDimens.AvatarSize)) {
@@ -328,6 +341,8 @@ private fun ThreadBubble(
                                 val profile = msg.profile
                                 when {
                                     msg.failed -> callbacks.onRetry(msg)
+                                    // A sticker is not a photo: there is nothing to open (long-press has its menu)
+                                    msg.sticker -> Unit
                                     msg.type == MessageType.IMAGE && msg.image != null -> callbacks.onOpenImage(msg)
                                     msg.type == MessageType.ARTWORK && artwork != null -> callbacks.onOpenArtwork(artwork.id)
                                     msg.type == MessageType.PROFILE && profile != null -> callbacks.onOpenSharedProfile(profile.id)
@@ -396,6 +411,11 @@ fun ThreadBubbleContent(
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 36.sp, lineHeight = 44.sp),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = modifier.padding(horizontal = 2.dp),
+        )
+        message.sticker && image != null -> ThreadStickerBubble(
+            message = message,
+            image = image,
+            modifier = modifier,
         )
         message.type == MessageType.IMAGE && image != null -> ThreadImageBubble(
             message = message,
@@ -472,6 +492,52 @@ private fun linkedText(text: String, links: List<ThreadLink>, linkColor: Color):
                 addStyle(style, start, end)
                 addStringAnnotation(ThreadTextLayout.LINK_TAG, link.url, start, end)
             }
+        }
+    }
+}
+
+// A sticker: just the picture, no bubble. Animated ones play (the app's image loader decodes GIF / animated WebP).
+@Composable
+private fun ThreadStickerBubble(
+    message: ThreadMessageUi,
+    image: ThreadImageUi,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val request = remember(image.model, image.memoryKey, image.placeholderKey) {
+        ImageRequest.Builder(context)
+            .data(image.model)
+            // No fade: a transparent sticker fading in over the chat background flickers
+            .crossfade(false)
+            .apply {
+                image.memoryKey?.let { memoryCacheKey(it) }
+                image.placeholderKey?.let { placeholderMemoryCacheKey(it) }
+            }
+            .build()
+    }
+    Box(
+        modifier = modifier.size(ThreadDimens.StickerSize),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = if (message.mine) "Sticker you sent" else "Sticker",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = if (message.failed || message.pending) 0.55f else 1f },
+        )
+        if (message.failed) {
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = "Retry",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(6.dp),
+            )
         }
     }
 }

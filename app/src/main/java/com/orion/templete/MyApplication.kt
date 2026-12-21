@@ -6,6 +6,8 @@ import android.os.Build
 import android.util.Log
 import coil.Coil
 import coil.ImageLoader
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import coil.request.CachePolicy
 import coil.util.DebugLogger
 import com.freshchat.consumer.sdk.Freshchat
@@ -183,6 +185,15 @@ class MyApplication: Application() {
             .allowRgb565(false) // High quality
             .bitmapConfig(Bitmap.Config.ARGB_8888)
             .okHttpClient(okHttpClient)
+            // Animated stickers in chat: GIF and animated WebP play (Android 9+ decodes both itself; older
+            // versions get GIFs only). Still images are not affected.
+            .components {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
+            }
             .crossfade(true)
             .respectCacheHeaders(false)
             .memoryCachePolicy(CachePolicy.ENABLED) // Enable memory cache

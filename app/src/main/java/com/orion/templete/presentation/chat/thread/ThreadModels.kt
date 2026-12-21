@@ -4,7 +4,9 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.orion.templete.data.model.chat.ArtworkRef
 import com.orion.templete.data.model.chat.ProfileRef
+import com.orion.templete.data.model.chat.Sticker as ChatSticker
 import com.orion.templete.data.model.chat.ChatMessage
+import com.orion.templete.data.model.chat.MESSAGE_EDIT_WINDOW_MS
 import com.orion.templete.data.model.chat.MessagePreview
 import com.orion.templete.data.model.chat.MessageType
 
@@ -98,12 +100,16 @@ data class ThreadMessageUi(
     val links: List<ThreadLink>,
     val emojiOnly: Boolean,
     val image: ThreadImageUi?,
+    // The image is a sticker: small, no bubble, not opened in the photo viewer
+    val sticker: Boolean,
     val artwork: ArtworkRef?,
     val profile: ProfileRef?,
     val call: ThreadCallUi?, // non-null for every MessageType.CALL row
     val replyTo: ThreadReplyUi?,
     val reactions: ThreadReactionsUi?,
     val createdAt: Long,
+    // The sender changed the text after sending it: both sides see "Edited"
+    val edited: Boolean,
     val pending: Boolean,
     val failed: Boolean,
     val uploadProgress: Float?, // 0..1 while a picked photo uploads
@@ -121,9 +127,18 @@ data class ThreadMessageUi(
     val canReact: Boolean get() = localId == null && type != MessageType.CALL
 
     // Bubble-less content (big emoji / like) keeps its own look instead of a coloured bubble
-    val bubbleless: Boolean get() = type == MessageType.LIKE || (type == MessageType.TEXT && emojiOnly)
+    val bubbleless: Boolean get() = type == MessageType.LIKE || sticker || (type == MessageType.TEXT && emojiOnly)
+
+    // A sticker someone else sent can be added to my own collection
+    val savableStickerUrl: String?
+        get() = (image?.model as? String)?.takeIf { sticker && !mine && localId == null && it.isNotBlank() }
 
     val copyText: String? get() = text.takeIf { type == MessageType.TEXT && it.isNotBlank() }
+
+    // My own text message, on the server, sent less than 15 minutes ago
+    fun canEdit(now: Long): Boolean =
+        mine && type == MessageType.TEXT && localId == null && !pending && source != null &&
+            now - createdAt < MESSAGE_EDIT_WINDOW_MS
 }
 
 // One LazyColumn row. The list is reversed (index 0 = newest, at the bottom).
@@ -251,6 +266,12 @@ sealed interface ThreadLocalContent {
     }
 
     data class Image(val uri: Uri) : ThreadLocalContent {
+        override val type: MessageType get() = MessageType.IMAGE
+    }
+
+    // A sticker of my collection. It usually has its URL already and is sent like a text; one that was only just
+    // added is uploaded first (ahead of the others still waiting), shown from its file on the phone meanwhile.
+    data class Sticker(val sticker: ChatSticker) : ThreadLocalContent {
         override val type: MessageType get() = MessageType.IMAGE
     }
 

@@ -110,6 +110,52 @@ describe('storage: chat/{cid}/{uid}/{file}', () => {
   });
 });
 
+describe('storage: stickers/{uid}/{file}', () => {
+  const ID = 'a'.repeat(64);
+  const webp = { contentType: 'image/webp' };
+
+  it('the owner uploads stickers named by their hash: webp, gif, png, jpg', async () => {
+    await assertSucceeds(uploadBytes(ref(chat('alice'), `stickers/alice/${ID}.webp`), bytes(90 * 1024), webp));
+    await assertSucceeds(uploadBytes(ref(chat('alice'), `stickers/alice/${'b'.repeat(64)}.gif`), bytes(1 * MB), { contentType: 'image/gif' }));
+    await assertSucceeds(uploadBytes(ref(chat('alice'), `stickers/alice/${'0123456789abcdef'.repeat(4)}.png`), bytes(2048), { contentType: 'image/png' }));
+    await assertSucceeds(uploadBytes(ref(chat('john.doe'), `stickers/john.doe/${ID}.jpg`), bytes(2048), jpeg));
+    // adding the same sticker again (same hash) overwrites it with itself
+    await assertSucceeds(uploadBytes(ref(chat('alice'), `stickers/alice/${ID}.webp`), bytes(90 * 1024), webp));
+  });
+
+  it("denies writing someone else's collection, non-chat sessions and anonymous uploads", async () => {
+    await assertFails(uploadBytes(ref(chat('bob'), `stickers/alice/${ID}.webp`), bytes(2048), webp));
+    await assertFails(uploadBytes(ref(google('alice'), `stickers/alice/${ID}.webp`), bytes(2048), webp));
+    await assertFails(uploadBytes(ref(anon(), `stickers/alice/${ID}.webp`), bytes(2048), webp));
+  });
+
+  it('denies names that are not a hash, other file types, wrong depth and files of 1.5 MB or more', async () => {
+    await assertFails(uploadBytes(ref(chat('alice'), 'stickers/alice/funny-cat.webp'), bytes(2048), webp));
+    await assertFails(uploadBytes(ref(chat('alice'), `stickers/alice/${'A'.repeat(64)}.webp`), bytes(2048), webp));
+    await assertFails(uploadBytes(ref(chat('alice'), `stickers/alice/${ID}.html`), bytes(2048), { contentType: 'text/html' }));
+    await assertFails(uploadBytes(ref(chat('alice'), `stickers/alice/${ID}.webp`), bytes(2048), { contentType: 'text/html' }));
+    await assertFails(uploadBytes(ref(chat('alice'), `stickers/alice/${ID}.webp`), bytes(2048), { contentType: 'application/octet-stream' }));
+    await assertFails(uploadBytes(ref(chat('alice'), `stickers/alice/${ID}.mp4`), bytes(2048), { contentType: 'video/mp4' }));
+    await assertFails(uploadBytes(ref(chat('alice'), `stickers/alice/pack/${ID}.webp`), bytes(2048), webp));
+    await assertFails(uploadBytes(ref(chat('alice'), `stickers/${ID}.webp`), bytes(2048), webp));
+    await assertSucceeds(uploadBytes(ref(chat('alice'), `stickers/alice/${ID}.webp`), bytes(1536 * 1024 - 1), webp));
+    await assertFails(uploadBytes(ref(chat('alice'), `stickers/alice/${'c'.repeat(64)}.webp`), bytes(1536 * 1024), webp));
+  });
+
+  it('any signed-in user reads a sticker (it is sent by its URL); anonymous, listing and deleting are denied', async () => {
+    await seedFile(`stickers/alice/${ID}.webp`, 'image/webp');
+    await assertSucceeds(getMetadata(ref(chat('alice'), `stickers/alice/${ID}.webp`)));
+    await assertSucceeds(getMetadata(ref(chat('bob'), `stickers/alice/${ID}.webp`)));
+    await assertSucceeds(getMetadata(ref(google('uid1'), `stickers/alice/${ID}.webp`)));
+    await assertFails(getMetadata(ref(anon(), `stickers/alice/${ID}.webp`)));
+    await assertFails(listAll(ref(chat('alice'), 'stickers/alice')));
+    await assertFails(listAll(ref(chat('bob'), 'stickers/alice')));
+    // removing a sticker from the collection leaves the file: chats it was sent in still show it
+    await assertFails(deleteObject(ref(chat('alice'), `stickers/alice/${ID}.webp`)));
+    await assertFails(deleteObject(ref(chat('bob'), `stickers/alice/${ID}.webp`)));
+  });
+});
+
 describe('storage: everything else', () => {
   it('other paths are denied', async () => {
     await seedFile('private/secret.jpg');

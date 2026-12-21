@@ -27,6 +27,8 @@ import com.orion.templete.data.chat.ChatUnavailableException
 import com.orion.templete.data.model.chat.ArtworkRef
 import com.orion.templete.data.model.chat.CallLog
 import com.orion.templete.data.model.chat.ProfileRef
+import com.orion.templete.data.model.chat.MESSAGE_EDIT_WINDOW_MS
+import com.orion.templete.data.model.chat.STICKER_PREVIEW
 import com.orion.templete.data.model.chat.ChatAuthState
 import com.orion.templete.data.model.chat.ChatMessage
 import com.orion.templete.data.model.chat.ChatNotifyRequest
@@ -76,6 +78,10 @@ import javax.inject.Singleton
  *                                          muted, markedUnread, clearedAt}
  *   conversations/{a__b}/messages/{mid}   {sender, type, text, imageUrl, imageWidth, imageHeight, artwork, replyTo,
  *                                          reactions, createdAt, unsent}
+ *                                         an edited text message also has editedAt (the sender may change
+ *                                         its text for 15 minutes)
+ *                                         a sticker is type "image" with sticker: true (imageUrl points into the
+ *                                         sender's collection), so older app versions show it as a photo
  *                                         type "call" (an audio / video call, written by the backend only) adds
  *                                         call: {id, kind, outcome, durationSec}; it is never replied to, reacted
  *                                         to or unsent
@@ -469,6 +475,20 @@ class ChatRepositoryImpl @Inject constructor(
                 PREVIEW_PHOTO,
             )
         }
+        is OutgoingMessage.Sticker -> {
+            val url = message.url.trim()
+            if (url.isEmpty() || url.length > MAX_URL) throw IllegalArgumentException("This sticker couldn't be sent.")
+            // "sticker" is only written on sticker messages, like "profile" on profile messages
+            Content(
+                MessageType.IMAGE,
+                messageFields(
+                    imageUrl = url,
+                    imageWidth = message.width?.takeIf { it > 0 },
+                    imageHeight = message.height?.takeIf { it > 0 },
+                ) + (M_STICKER to true),
+                STICKER_PREVIEW,
+            )
+        }
         is OutgoingMessage.Artwork -> {
             val artwork = message.artwork
             val id = artwork.id.trim()
@@ -691,6 +711,46 @@ class ChatRepositoryImpl @Inject constructor(
         }
     }
 
+    // Needs the server (transaction), like unsend: the inbox preview follows only if this is still the last message
+    override suspend fun editText(conversationId: String, message: ChatMessage, text: String) {
+        chatSession.ensureSignedIn()
+        val me = requireMe()
+        requireParty(conversationId, me)
+        if (message.type != MessageType.TEXT) throw IllegalArgumentException("Only text messages can be edited.")
+        if (message.sender != me) throw IllegalArgumentException("You can only edit your own messages.")
+        if (message.unsent) throw IllegalArgumentException("This message was unsent.")
+        val edited = text.trim()
+        if (edited.isEmpty()) throw IllegalArgumentException("Write a message first.")
+        if (edited.length > MAX_TEXT) throw IllegalArgumentException("This message is too long.")
+        if (edited == message.text.trim()) return
+        if (System.currentTimeMillis() - message.createdAt > MESSAGE_EDIT_WINDOW_MS) {
+            throw IllegalArgumentException(ERROR_EDIT_WINDOW)
+        }
+        val conversation = conversationRef(conversationId)
+        val target = messageRef(conversationId, message.id)
+        val change = hashMapOf<String, Any?>(
+            M_TEXT to edited,
+            M_EDITED_AT to FieldValue.serverTimestamp(),
+        )
+        try {
+            db.runTransaction { transaction ->
+                val current = transaction.get(conversation)
+                val lastId = asStringMap(current.get(F_LAST_MESSAGE))?.get(P_ID) as? String
+                transaction.update(target, change)
+                if (current.exists() && lastId == message.id) {
+                    transaction.update(conversation, FieldPath.of(F_LAST_MESSAGE, P_PREVIEW), previewOf(edited))
+                }
+                null
+            }.await()
+        } catch (e: FirebaseFirestoreException) {
+            // The rules count the 15 minutes with the server's clock; this phone's may be behind
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                throw IllegalArgumentException(ERROR_EDIT_WINDOW)
+            }
+            throw mapError(e)
+        }
+    }
+
     override suspend fun setMuted(conversationId: String, muted: Boolean) {
         chatSession.ensureSignedIn()
         val me = requireMe()
@@ -822,21 +882,24 @@ class ChatRepositoryImpl @Inject constructor(
         val pending = metadata.hasPendingWrites() && get(F_CREATED_AT) !is Timestamp
         val createdAt = millisOf(get(F_CREATED_AT, ESTIMATE))
             ?: if (pending) System.currentTimeMillis() else 0L
+        val type = MessageType.fromWire(string(M_TYPE))
         return ChatMessage(
             id = id,
             conversationId = conversationId,
             sender = sender,
-            type = MessageType.fromWire(string(M_TYPE)),
+            type = type,
             text = string(M_TEXT).orEmpty(),
             imageUrl = string(M_IMAGE_URL)?.takeIf { it.isNotBlank() },
             imageWidth = (get(M_IMAGE_WIDTH) as? Number)?.toInt()?.takeIf { it > 0 },
             imageHeight = (get(M_IMAGE_HEIGHT) as? Number)?.toInt()?.takeIf { it > 0 },
+            sticker = type == MessageType.IMAGE && get(M_STICKER) == true,
             artwork = artwork,
             profile = profile,
             call = call,
             replyTo = previewFrom(get(M_REPLY_TO, ESTIMATE)),
             reactions = reactions,
             createdAt = createdAt,
+            editedAt = if (type == MessageType.TEXT) millisOf(get(M_EDITED_AT, ESTIMATE)) else null,
             pending = pending,
             unsent = get(M_UNSENT) == true,
         )
@@ -1012,12 +1075,14 @@ class ChatRepositoryImpl @Inject constructor(
         const val M_IMAGE_URL = "imageUrl"
         const val M_IMAGE_WIDTH = "imageWidth"
         const val M_IMAGE_HEIGHT = "imageHeight"
+        const val M_STICKER = "sticker"
         const val M_ARTWORK = "artwork"
         const val M_PROFILE = "profile"
         const val M_CALL = "call"
         const val M_REPLY_TO = "replyTo"
         const val M_REACTIONS = "reactions"
         const val M_UNSENT = "unsent"
+        const val M_EDITED_AT = "editedAt"
 
         // lastMessage / replyTo maps
         const val P_ID = "id"
@@ -1051,6 +1116,7 @@ class ChatRepositoryImpl @Inject constructor(
         const val PREVIEW_LIKE = "❤️"
         const val PREVIEW_UNSENT = "Unsent a message"
         const val ERROR_UPLOAD = "Couldn't upload the photo. Please try again."
+        const val ERROR_EDIT_WINDOW = "Messages can only be edited for 15 minutes after they are sent."
 
         const val INBOX_LIMIT = 100L
         const val MAX_SEARCH_LIMIT = 50

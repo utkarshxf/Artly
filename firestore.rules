@@ -2,6 +2,11 @@ rules_version = '2';
 
 // Artistry chat v2 (Instagram-style DMs). Wire format: chat_spec.md "Firestore schema" + "Writes".
 //
+// Editing: the sender may change the text of a text message for 15 minutes after sending it (editedAt marks it).
+//
+// Stickers: a user's collection is users/{username}/stickers/{id} (private to its owner); a sticker is sent as
+// an image message with sticker == true.
+//
 // Audio / video calls: the backend (admin credentials, not subject to these rules) is the only writer of
 // calls/{callId} and of a call's row in the thread (a message of type "call"); the app only reads them.
 //
@@ -71,6 +76,16 @@ service cloud.firestore {
         && nullableString(d, 'avatar', 2048);
     }
 
+    function validSticker() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['url', 'width', 'height', 'animated', 'addedAt', 'usedAt'])
+        && d.keys().hasAll(['url', 'width', 'height', 'animated', 'addedAt', 'usedAt'])
+        && d.url is string && d.url.size() > 0 && d.url.size() <= 2048
+        && d.width is int && d.width > 0 && d.width <= 4096
+        && d.height is int && d.height > 0 && d.height <= 4096
+        && d.animated is bool;
+    }
+
     match /users/{username} {
       allow read: if signedIn();
 
@@ -98,6 +113,25 @@ service cloud.firestore {
           && request.resource.data.get('tokens', []).size() <= 100;
 
         // e.g. dropping every registered device on logout
+        allow delete: if chatUser() && me() == username;
+      }
+
+      // users/{username}/stickers/{id}: the owner's sticker collection. id = SHA-256 (hex) of the image; url is
+      // the image in Storage (stickers/{username}/...). addedAt / usedAt are server times.
+      match /stickers/{sid} {
+        allow read: if chatUser() && me() == username;
+
+        allow create: if chatUser() && me() == username
+          && sid.matches('^[0-9a-f]{64}$')
+          && validSticker()
+          && request.resource.data.addedAt == request.time
+          && request.resource.data.usedAt == request.time;
+
+        // Using a sticker moves it to the front: only usedAt changes
+        allow update: if chatUser() && me() == username
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedAt'])
+          && request.resource.data.usedAt == request.time;
+
         allow delete: if chatUser() && me() == username;
       }
     }
@@ -160,6 +194,18 @@ service cloud.firestore {
         && n.preview == 'Unsent a message';
     }
 
+    // Edit of the latest message: only its preview changes, by its sender, in the same write as the edit itself
+    function validEditPreview(cid) {
+      let o = resource.data.get('lastMessage', null);
+      let n = request.resource.data.lastMessage;
+      return o is map && n is map
+        && o.sender == me()
+        && o.get('type', '') == 'text'
+        && n.diff(o).affectedKeys().hasOnly(['preview'])
+        && n.preview is string && n.preview.size() > 0 && n.preview.size() <= 200
+        && getAfter(messagePath(cid, o.id)).data.get('editedAt', null) == request.time;
+    }
+
     // unread.<me> can only be reset to 0; unread.<peer> can only go up by exactly one, and only with a send
     function validUnreadChange(isSend) {
       let o = resource.data.get('unread', {});
@@ -186,7 +232,7 @@ service cloud.firestore {
       return me() in o.usernames
         && changed.hasOnly(['lastMessage', 'updatedAt', 'unread', 'lastRead', 'typing',
                             'muted', 'markedUnread', 'clearedAt'])
-        && (!('lastMessage' in changed) || isSend || validUnsendPreview())
+        && (!('lastMessage' in changed) || isSend || validUnsendPreview() || validEditPreview(cid))
         && (!('updatedAt' in changed) || (isSend && n.updatedAt == request.time))
         && (!('unread' in changed) || validUnreadChange(isSend))
         && onlyOwnKey(changed, 'lastRead')
@@ -256,7 +302,7 @@ service cloud.firestore {
     function validNewMessage() {
       let d = request.resource.data;
       let text = d.get('text', '');
-      return d.keys().hasOnly(['sender', 'type', 'text', 'imageUrl', 'imageWidth', 'imageHeight',
+      return d.keys().hasOnly(['sender', 'type', 'text', 'imageUrl', 'imageWidth', 'imageHeight', 'sticker',
                                'artwork', 'profile', 'replyTo', 'reactions', 'createdAt', 'unsent'])
         && d.keys().hasAll(['sender', 'type', 'reactions', 'createdAt', 'unsent'])
         && d.sender == me()
@@ -274,7 +320,9 @@ service cloud.firestore {
         && (d.type != 'text' || text.size() > 0)
         && (d.type != 'image' || (d.get('imageUrl', null) is string && d.imageUrl.size() > 0))
         && (d.type != 'artwork' || d.get('artwork', null) is map)
-        && (d.type != 'profile' || d.get('profile', null) is map);
+        && (d.type != 'profile' || d.get('profile', null) is map)
+        // a sticker is an image message flagged as one
+        && (!('sticker' in d) || (d.sticker is bool && (d.sticker == false || d.type == 'image')));
     }
 
     // React / un-react: only reactions.<me> changes, on a message that is still visible
@@ -287,6 +335,21 @@ service cloud.firestore {
         && n.reactions.diff(o.get('reactions', {})).affectedKeys().hasOnly([me()])
         && (!(me() in n.reactions)
             || (n.reactions[me()] is string && n.reactions[me()].size() > 0 && n.reactions[me()].size() <= 32));
+    }
+
+    // Edit by the sender: only the text of a text message that is still there, for 15 minutes after it was sent.
+    // editedAt is the server time of the edit (both sides show "Edited").
+    function validEdit() {
+      let o = resource.data;
+      let n = request.resource.data;
+      return o.sender == me()
+        && o.type == 'text'
+        && o.get('unsent', false) == false
+        && n.diff(o).affectedKeys().hasOnly(['text', 'editedAt'])
+        && n.text is string && n.text.size() > 0 && n.text.size() <= 4000
+        && n.editedAt == request.time
+        && o.createdAt is timestamp
+        && request.time < o.createdAt + duration.value(15, 'm');
     }
 
     // Unsend by the sender: unsent=true and the content is wiped (null or deleted both accepted)
@@ -332,7 +395,7 @@ service cloud.firestore {
         allow update: if chatUser()
           && isConversationMember(cid)
           && resource.data.get('type', '') in messageTypes()
-          && (validReactionUpdate() || validUnsend());
+          && (validReactionUpdate() || validUnsend() || validEdit());
 
         allow delete: if false;
       }

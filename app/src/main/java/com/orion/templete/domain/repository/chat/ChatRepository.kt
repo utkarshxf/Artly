@@ -48,6 +48,10 @@ interface ChatRepository {
     suspend fun setTyping(conversationId: String, typing: Boolean)
     suspend fun setReaction(conversationId: String, messageId: String, emoji: String?)
     suspend fun unsend(conversationId: String, message: ChatMessage)
+
+    // Replaces the text of my own text message, within MESSAGE_EDIT_WINDOW_MS of sending it; both sides then see
+    // it marked as edited. A no-op when the text is unchanged.
+    suspend fun editText(conversationId: String, message: ChatMessage, text: String)
     suspend fun setMuted(conversationId: String, muted: Boolean)
     suspend fun setMarkedUnread(conversationId: String, unread: Boolean)
     suspend fun deleteForMe(conversationId: String)

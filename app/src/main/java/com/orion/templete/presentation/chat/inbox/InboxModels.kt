@@ -5,6 +5,7 @@ import com.orion.templete.data.model.chat.ChatUser
 import com.orion.templete.data.model.chat.Conversation
 import com.orion.templete.data.model.chat.MessagePreview
 import com.orion.templete.data.model.chat.MessageType
+import com.orion.templete.data.model.chat.STICKER_PREVIEW
 import com.orion.templete.presentation.chat.components.ChatTime
 
 // A peer keystroke counts as "typing" for this long (matches the thread screen)
@@ -143,6 +144,8 @@ private fun ownStatus(conversation: Conversation, last: MessagePreview, now: Lon
 
 private fun ownPreview(last: MessagePreview): String = when {
     last.preview == UNSENT_PREVIEW -> "You unsent a message"
+    // A sticker is an image message with its own preview
+    last.type == MessageType.IMAGE && last.preview == STICKER_PREVIEW -> "You sent a sticker"
     last.type == MessageType.IMAGE -> "You sent a photo"
     last.type == MessageType.ARTWORK -> "You shared a post"
     last.type == MessageType.PROFILE -> "You shared a profile"

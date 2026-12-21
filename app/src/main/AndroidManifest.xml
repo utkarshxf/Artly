@@ -37,6 +37,13 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
+    <!-- Stickers: "Import from WhatsApp" opens the folder picker at the sticker folder of whichever WhatsApp is
+         installed. Only these two packages are looked up; nothing is read without the user picking the folder. -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+    </queries>
+
     <application
         android:name=".MyApplication"
         android:usesCleartextTraffic="false"
