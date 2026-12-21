@@ -42,7 +42,7 @@ android {
         applicationId "com.orion.templete"
         minSdk 24
         targetSdk 36
-        versionCode 45
+        versionCode 47
         versionName "2.9.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
