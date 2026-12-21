@@ -22,9 +22,9 @@ data class BottomNavigationItem(
                 route = Screens.UploadImageScreen.route
             ),
             BottomNavigationItem(
-                icon = R.drawable.ic_save,
-                route = Screens.FavoritesScreen.route,
-                label = "Favorites"
+                icon = R.drawable.search_24px,
+                route = Screens.Search.route,
+                label = "Search"
             ),
             BottomNavigationItem(
                 icon = R.drawable.ic_profile,

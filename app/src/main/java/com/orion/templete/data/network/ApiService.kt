@@ -456,7 +456,7 @@ interface ApiService {
     suspend fun callEnd(@Path("callId") callId: String): Response<ResponseBody>
 
     companion object {
-        var baseurl = "https://artly-backend.azurewebsites.net/"
+        var baseurl = "https://artistry-api.azurewebsites.net/"
 //        var baseurl = "https://pseudointernational-taillessly-rachell.ngrok-free.dev/"
 //        var baseurl = "https://backendart-production.up.railway.app/"
 //        var baseurl = "http://10.0.2.2:7040"

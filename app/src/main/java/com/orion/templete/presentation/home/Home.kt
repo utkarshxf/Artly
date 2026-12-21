@@ -74,7 +74,6 @@ import com.orion.templete.presentation.common.BottomNavigationItem
 import com.orion.templete.presentation.common.Screens
 import com.orion.templete.presentation.favorites.CollectionArtworksScreen
 import com.orion.templete.presentation.favorites.CollectionViewModel
-import com.orion.templete.presentation.favorites.CollectionsScreen
 import com.orion.templete.presentation.leaderboard.LeaderboardScreen
 import com.orion.templete.presentation.top_artists.TopArtistsScreen
 import com.orion.templete.presentation.top_creators.TopCreatorsScreen
@@ -291,9 +290,6 @@ fun Home(
                 onBackClick = { /* Navigate back */ },
                 onOrderClick = { /* Navigate to order details */ }
             )
-        }
-        composable(Screens.FavoritesScreen.route) {
-            CollectionsScreen(navController , collectionViewModel)
         }
         composable(Screens.CollectionArtworksScreen.route) {
             val collectionId = navController.previousBackStackEntry?.savedStateHandle?.get<String>("collectionId")
