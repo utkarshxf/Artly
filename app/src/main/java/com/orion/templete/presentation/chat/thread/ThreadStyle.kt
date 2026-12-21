@@ -83,6 +83,7 @@ object ThreadDimens {
     val AvatarSize = 28.dp
     val AvatarGap = 8.dp
     val ImageWidth = 220.dp
+    val StickerSize = 136.dp
     val ArtworkWidth = 240.dp
     val CallWidth = 220.dp
     val ImageRadius = 18.dp

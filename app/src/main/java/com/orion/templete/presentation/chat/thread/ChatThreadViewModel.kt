@@ -15,6 +15,7 @@ import com.orion.templete.data.model.chat.Conversation
 import com.orion.templete.data.model.chat.MessagePage
 import com.orion.templete.data.model.chat.MessagePreview
 import com.orion.templete.data.model.chat.MessageType
+import com.orion.templete.data.model.chat.Sticker
 import com.orion.templete.domain.call.CallManager
 import com.orion.templete.domain.repository.chat.ChatRepository
 import com.orion.templete.domain.repository.chat.ChatSession
@@ -110,6 +111,13 @@ class ChatThreadViewModel @Inject constructor(
 
     var replyTarget by mutableStateOf(restoreReply())
         private set
+
+    // The sent message whose text is in the composer for editing; null = composing a new message
+    var editTarget by mutableStateOf<ThreadMessageUi?>(null)
+        private set
+
+    // What was typed before the edit started; it comes back when the edit is saved or cancelled
+    private var draftBeforeEdit = ""
 
     private val _events = Channel<ThreadEvent>(Channel.BUFFERED)
     val events: Flow<ThreadEvent> = _events.receiveAsFlow()
@@ -346,6 +354,9 @@ class ChatThreadViewModel @Inject constructor(
     fun onDraftChange(value: String) {
         val text = if (value.length > THREAD_MAX_TEXT) value.take(THREAD_MAX_TEXT) else value
         draft = text
+        // Text of a message being edited is not a draft (it must not be sent as a new message after a restart),
+        // and editing is not "typing…" for the other person
+        if (editTarget != null) return
         savedStateHandle[KEY_DRAFT] = text
         if (text.isBlank()) {
             stopTyping()
@@ -354,7 +365,49 @@ class ChatThreadViewModel @Inject constructor(
         }
     }
 
+    // ---- Editing a sent text message (for 15 minutes after sending) ----
+
+    fun startEdit(message: ThreadMessageUi) {
+        if (!active || !message.canEdit(System.currentTimeMillis())) return
+        if (editTarget == null) draftBeforeEdit = draft
+        setReply(null)
+        stopTyping()
+        editTarget = message
+        draft = message.text
+    }
+
+    fun cancelEdit() {
+        if (editTarget == null) return
+        editTarget = null
+        draft = draftBeforeEdit
+        draftBeforeEdit = ""
+    }
+
+    private fun saveEdit(target: ThreadMessageUi) {
+        val text = draft.trim()
+        if (text.isEmpty()) return // "Save" is disabled then; the edit stays open
+        val source = target.source
+        cancelEdit() // back to composing, with the earlier draft
+        if (source == null || text == source.text.trim()) return
+        viewModelScope.launch {
+            try {
+                repository.editText(conversationId, source, text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                _events.trySend(ThreadEvent.Message(e.message ?: "Couldn't edit this message."))
+            } catch (e: Exception) {
+                Log.w(TAG, "Edit failed", e)
+                _events.trySend(ThreadEvent.Message("Couldn't edit this message. Try again."))
+            }
+        }
+    }
+
     fun sendText() {
+        editTarget?.let { target ->
+            saveEdit(target)
+            return
+        }
         val text = draft.trim()
         if (text.isEmpty() || !active) return
         draft = ""
@@ -372,8 +425,15 @@ class ChatThreadViewModel @Inject constructor(
         enqueue(ThreadLocalContent.Image(uri))
     }
 
+    // A sticker of my collection. One that was only just added is uploaded first; the outbox sees to that.
+    fun sendSticker(sticker: Sticker) {
+        if (!active) return
+        enqueue(ThreadLocalContent.Sticker(sticker))
+    }
+
     fun startReply(message: ThreadMessageUi) {
         if (!message.canReact) return
+        cancelEdit()
         setReply(message.preview)
     }
 

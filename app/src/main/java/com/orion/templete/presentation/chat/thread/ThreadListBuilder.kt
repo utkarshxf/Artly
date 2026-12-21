@@ -1,12 +1,14 @@
 package com.orion.templete.presentation.chat.thread
 
 import android.text.format.DateFormat
+import java.io.File
 import com.orion.templete.data.model.chat.CallLog
 import com.orion.templete.data.model.chat.ChatMessage
 import com.orion.templete.data.model.chat.Conversation
 import com.orion.templete.data.model.chat.MessagePage
 import com.orion.templete.data.model.chat.MessagePreview
 import com.orion.templete.data.model.chat.MessageType
+import com.orion.templete.data.model.chat.STICKER_PREVIEW
 import com.orion.templete.presentation.chat.components.ChatTime
 
 // Everything the list is built from (one immutable snapshot)
@@ -154,7 +156,8 @@ class ThreadListBuilder(
                 is ThreadLocalContent.Text -> m.text == content.text
                 is ThreadLocalContent.Like -> true
                 is ThreadLocalContent.Artwork -> m.artwork?.id == content.artwork.id
-                is ThreadLocalContent.Image -> local.uploaded != null && m.imageUrl == local.uploaded.url
+                is ThreadLocalContent.Sticker -> m.sticker && local.uploaded != null && m.imageUrl == local.uploaded.url
+                is ThreadLocalContent.Image -> !m.sticker && local.uploaded != null && m.imageUrl == local.uploaded.url
             }
             if (same) return m
         }
@@ -199,6 +202,7 @@ class ThreadListBuilder(
                     placeholderKey = previewKeyFor(url),
                 )
             },
+            sticker = m.sticker && m.type == MessageType.IMAGE && !m.imageUrl.isNullOrBlank(),
             artwork = m.artwork.takeIf { m.type == MessageType.ARTWORK },
             profile = m.profile.takeIf { m.type == MessageType.PROFILE },
             call = if (isCall) callUi(m, mine) else null,
@@ -206,6 +210,7 @@ class ThreadListBuilder(
             replyTo = if (isCall) null else m.replyTo?.let { replyUi(mine, it, byId, input.peerName) },
             reactions = if (isCall) null else reactionsUi(m.reactions),
             createdAt = m.createdAt,
+            edited = m.type == MessageType.TEXT && m.editedAt != null,
             pending = m.pending,
             failed = false,
             uploadProgress = null,
@@ -236,19 +241,28 @@ class ThreadListBuilder(
             isNewest && phase !is ThreadLocalPhase.Uploading -> ThreadStatusUi(ThreadStatusKind.SENDING, STATUS_SENDING)
             else -> null
         }
-        val image = (content as? ThreadLocalContent.Image)?.let {
-            ThreadImageUi(
-                model = it.uri,
+        val image = when (content) {
+            is ThreadLocalContent.Image -> ThreadImageUi(
+                model = content.uri,
                 width = l.uploaded?.width,
                 height = l.uploaded?.height,
                 memoryKey = l.previewKey,
             )
+            // From the file on the phone when there is one: no network, and it works before the upload
+            is ThreadLocalContent.Sticker -> ThreadImageUi(
+                model = content.sticker.localPath?.let { File(it) } ?: content.sticker.url,
+                width = content.sticker.width.takeIf { it > 0 },
+                height = content.sticker.height.takeIf { it > 0 },
+                memoryKey = l.previewKey,
+            )
+            else -> null
         }
+        val sticker = content is ThreadLocalContent.Sticker
         val preview = MessagePreview(
             id = l.localId,
             sender = me,
             type = content.type,
-            preview = previewText(content.type, text),
+            preview = if (sticker) STICKER_PREVIEW else previewText(content.type, text),
             createdAt = l.createdAt,
         )
         return ThreadMessageUi(
@@ -262,12 +276,14 @@ class ThreadListBuilder(
             links = info?.links.orEmpty(),
             emojiOnly = info?.emojiOnly == true,
             image = image,
+            sticker = sticker,
             artwork = (content as? ThreadLocalContent.Artwork)?.artwork,
             profile = null, // profiles are shared from the share sheet, never from the composer
             call = null, // calls are logged by the backend, never sent from here
             replyTo = l.replyTo?.let { replyUi(true, it, byId, input.peerName) },
             reactions = null,
             createdAt = l.createdAt,
+            edited = false,
             pending = true,
             failed = phase is ThreadLocalPhase.Failed,
             uploadProgress = (phase as? ThreadLocalPhase.Uploading)?.progress,
@@ -298,10 +314,14 @@ class ThreadListBuilder(
         }
         val preview = when {
             unavailable -> "Message unavailable"
+            // The quote follows the message when its sender edits it (while the original is loaded)
+            original != null && original.type == MessageType.TEXT && original.text.isNotBlank() ->
+                previewText(MessageType.TEXT, original.text)
             reply.preview.isNotBlank() -> reply.preview
             else -> previewText(reply.type, "")
         }
         val thumbnail = original
+            // (a sticker is an image too: its picture is the quote's thumbnail)
             ?.takeIf { !unavailable && it.type == MessageType.IMAGE }
             ?.imageUrl
             ?.takeIf { it.isNotBlank() }
@@ -415,7 +435,7 @@ class ThreadListBuilder(
             id = message.id,
             sender = message.sender,
             type = message.type,
-            preview = previewText(message.type, message.text),
+            preview = if (message.sticker) STICKER_PREVIEW else previewText(message.type, message.text),
             createdAt = message.createdAt,
         )
     }

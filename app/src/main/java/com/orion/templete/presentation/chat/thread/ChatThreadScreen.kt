@@ -1,13 +1,16 @@
 package com.orion.templete.presentation.chat.thread
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -80,6 +83,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -90,6 +94,8 @@ import com.orion.templete.data.model.call.CallPeer
 import com.orion.templete.domain.call.CallIntents
 import com.orion.templete.presentation.chat.components.ChatBlue
 import com.orion.templete.presentation.chat.components.ChatTime
+import com.orion.templete.presentation.chat.stickers.StickerSheet
+import com.orion.templete.presentation.chat.stickers.StickerViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -125,6 +131,13 @@ fun ChatThreadScreen(
     val currentHeader by rememberUpdatedState(header)
     val currentOnOpenProfile by rememberUpdatedState(onOpenProfile)
     val currentOnOpenArtwork by rememberUpdatedState(onOpenArtwork)
+
+    // Stickers: its own view model (the collection is the account's, not this conversation's)
+    val stickers: StickerViewModel = hiltViewModel()
+    var stickersOpen by remember { mutableStateOf(false) }
+    // What the sticker panel last did ("12 stickers added"), shown inside it while it is open
+    var stickerNotice by remember { mutableStateOf<String?>(null) }
+    val stickersShown by rememberUpdatedState(stickersOpen)
 
     var selection by remember { mutableStateOf<ThreadSelection?>(null) }
     var viewer by remember { mutableStateOf<ThreadViewerImage?>(null) }
@@ -171,12 +184,59 @@ fun ChatThreadScreen(
         }
     }
 
+    // ---- Camera: take a photo with the phone's camera app and send it ----
+    // The photo being taken, kept across the trip to the camera app (the system may close this screen meanwhile)
+    var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val photo = pendingPhoto?.let(Uri::parse)
+        pendingPhoto = null
+        if (saved && photo != null) viewModel.sendImage(photo)
+    }
+    val launchCamera: () -> Unit = {
+        try {
+            val photo = ThreadCamera.newPhotoUri(context)
+            pendingPhoto = photo.toString()
+            takePhoto.launch(photo)
+        } catch (e: Exception) {
+            // No camera app, or the photo file could not be created
+            Log.w(TAG, "Couldn't open the camera", e)
+            pendingPhoto = null
+            viewModel.showMessage("Couldn't open the camera.")
+        }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera() else viewModel.showMessage("Allow camera access for Artistry in Settings to take photos.")
+    }
+    val openCamera: () -> Unit = {
+        keyboard?.hide()
+        // The app declares the CAMERA permission (video calls), and Android then refuses the camera app's capture
+        // request until the user has granted it
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            launchCamera()
+        } else {
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     fun focusComposer() {
         try {
             focusRequester.requestFocus()
             keyboard?.show()
         } catch (e: IllegalStateException) {
             // Composer not on screen (error state)
+        }
+    }
+
+    LaunchedEffect(stickers) {
+        stickers.messages.collect { text ->
+            // The sheet covers the screen's snackbar, so it shows its own notice
+            if (stickersShown) stickerNotice = text else launch { snackbar.showSnackbar(text) }
+        }
+    }
+    LaunchedEffect(stickerNotice) {
+        if (stickerNotice != null) {
+            delay(4_000L)
+            stickerNotice = null
         }
     }
 
@@ -395,16 +455,28 @@ fun ChatThreadScreen(
                         )
                     }
                 }
+                // Editing a sent message uses the same bar, with the original text under "Edit message"
+                val editTarget = viewModel.editTarget
+                val editDraft = remember(editTarget?.id) {
+                    editTarget?.let { ThreadReplyDraftUi(title = "Edit message", preview = it.text.trim()) }
+                }
                 ThreadComposer(
                     text = viewModel.draft,
                     onTextChange = viewModel::onDraftChange,
                     onSend = viewModel::sendText,
                     onLike = viewModel::sendLike,
+                    onOpenCamera = openCamera,
                     onPickPhoto = openPicker,
-                    reply = replyDraft,
-                    onCancelReply = viewModel::cancelReply,
+                    onOpenStickers = {
+                        keyboard?.hide()
+                        stickerNotice = null
+                        stickersOpen = true
+                    },
+                    reply = editDraft ?: replyDraft,
+                    onCancelReply = if (editTarget != null) viewModel::cancelEdit else viewModel::cancelReply,
                     colors = colors,
                     focusRequester = focusRequester,
+                    editing = editTarget != null,
                 )
             }
         }
@@ -438,6 +510,15 @@ fun ChatThreadScreen(
                     }
                     selection = null
                 },
+                onEdit = {
+                    viewModel.startEdit(selected.message)
+                    selection = null
+                    focusComposer()
+                },
+                onSaveSticker = {
+                    selected.message.savableStickerUrl?.let(stickers::saveFromMessage)
+                    selection = null
+                },
                 onUnsend = {
                     unsendTarget = selected.message
                     selection = null
@@ -454,6 +535,9 @@ fun ChatThreadScreen(
             )
         }
     }
+
+    // Back leaves the edit (and gets the earlier draft back) before it leaves the chat
+    BackHandler(enabled = viewModel.editTarget != null && selection == null) { viewModel.cancelEdit() }
 
     unsendTarget?.let { target ->
         ThreadUnsendDialog(
@@ -490,6 +574,20 @@ fun ChatThreadScreen(
 
     viewer?.let { image ->
         ThreadImageViewer(image = image, onDismiss = { viewer = null })
+    }
+
+    if (stickersOpen) {
+        StickerSheet(
+            colors = colors,
+            notice = stickerNotice,
+            onSend = { sticker ->
+                viewModel.sendSticker(sticker)
+                stickers.onSent(sticker)
+                stickersOpen = false
+            },
+            onDismiss = { stickersOpen = false },
+            viewModel = stickers,
+        )
     }
 }
 

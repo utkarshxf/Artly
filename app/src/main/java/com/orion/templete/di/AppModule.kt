@@ -11,6 +11,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.FirebaseStorage
 import com.orion.templete.data.call.CallManagerImpl
 import com.orion.templete.data.chat.ChatSessionImpl
+import com.orion.templete.data.chat.stickers.StickerRepositoryImpl
 import com.orion.templete.data.network.ApiService
 import com.orion.templete.data.network.ApiService.Companion.baseurl
 import com.orion.templete.data.repository.uploadRepositoryImplementation
@@ -20,6 +21,7 @@ import com.orion.templete.data.repository.LoginRepositoryImplementation
 import com.orion.templete.data.repository.UserRepositoryImplementation
 import com.orion.templete.data.repository.chat.ChatRepositoryImpl
 import com.orion.templete.domain.call.CallManager
+import com.orion.templete.domain.repository.chat.StickerRepository
 import com.orion.templete.domain.repository.uploadRepository
 import com.orion.templete.domain.repository.ArtistRepository
 import com.orion.templete.domain.repository.ArtworkRepository
@@ -170,6 +172,13 @@ object  AppModule {
     @Provides
     @Singleton
     fun provideChatRepository(impl: ChatRepositoryImpl): ChatRepository {
+        return impl
+    }
+
+    // ---- Stickers: the user's own collection, sent in chats
+    @Provides
+    @Singleton
+    fun provideStickerRepository(impl: StickerRepositoryImpl): StickerRepository {
         return impl
     }
 

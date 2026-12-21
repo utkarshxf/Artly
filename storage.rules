@@ -50,6 +50,19 @@ service firebase.storage {
         && isImage(10 * 1024 * 1024);
     }
 
+    // Sticker collections: stickers/{owner}/{sha256}.{webp|gif|png|jpg}. Only the owner (chat session) writes
+    // its own folder; images under 1.5 MB (a sticker is at most 1 MB). Any signed-in user reads a single file:
+    // a sticker is sent by its URL, and "Add to stickers" copies it. Listing and deleting are denied (a sticker
+    // that leaves a collection is still shown in the chats it was sent in).
+    match /stickers/{uid}/{file} {
+      allow get: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider == 'custom'
+        && file.matches('^[0-9a-f]{64}[.](webp|gif|png|jpg)$')
+        && isImage(1536 * 1024);
+    }
+
     // Everything else is denied (no other match blocks).
   }
 }

@@ -764,6 +764,258 @@ describe('messages: unsend + edits + deletes', () => {
 });
 
 // =====================================================================================================
+describe('messages: edit', () => {
+  const MIN = 60 * 1000;
+  const edit = (text) => ({ text, editedAt: serverTimestamp() });
+
+  // ChatRepository.editText: the message, plus the inbox preview when it is still the last message
+  function editBatch(db, cid, mid, text, { updatePreview }) {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'conversations', cid, 'messages', mid), edit(text));
+    if (updatePreview) batch.update(doc(db, 'conversations', cid), new FieldPath('lastMessage', 'preview'), text);
+    return batch.commit();
+  }
+
+  // A message as it looks some minutes after it was sent
+  async function seedMessage(cid, mid, minutesAgo, extra = {}) {
+    await seed(env, (db) => setDoc(doc(db, 'conversations', cid, 'messages', mid), {
+      sender: 'alice',
+      type: 'text',
+      text: 'original',
+      imageUrl: null,
+      replyTo: null,
+      reactions: {},
+      createdAt: Timestamp.fromMillis(Date.now() - minutesAgo * MIN),
+      unsent: false,
+      ...extra,
+    }));
+  }
+
+  it('the sender edits the latest message and the inbox preview follows; editing again works', async () => {
+    const { cid, mid } = await conversationWithMessage(env, 'alice', 'bob', { text: 'helo' });
+    const alice = chatDb(env, 'alice');
+    await assertSucceeds(editBatch(alice, cid, mid, 'hello', { updatePreview: true }));
+    let m = await readAsAdmin(env, `conversations/${cid}/messages/${mid}`);
+    assert.equal(m.text, 'hello');
+    assert.ok(m.editedAt instanceof Timestamp);
+    assert.equal(m.sender, 'alice');
+    assert.equal(m.type, 'text');
+    let c = await readAsAdmin(env, `conversations/${cid}`);
+    assert.equal(c.lastMessage.preview, 'hello');
+    assert.equal(c.lastMessage.id, mid);
+    assert.equal(c.unread.bob, 1); // an edit is not a new message
+
+    await assertSucceeds(editBatch(alice, cid, mid, 'hello!', { updatePreview: true }));
+    m = await readAsAdmin(env, `conversations/${cid}/messages/${mid}`);
+    assert.equal(m.text, 'hello!');
+  });
+
+  it('an older message is edited on its own; reactions and unsend still work on an edited message', async () => {
+    const { cid, mid } = await conversationWithMessage(env, 'alice', 'bob', { text: 'first' });
+    const alice = chatDb(env, 'alice');
+    const bob = chatDb(env, 'bob');
+    await send(bob, 'bob', 'alice', { text: 'second' });
+    await assertSucceeds(editBatch(alice, cid, mid, 'first, fixed', { updatePreview: false }));
+    assert.equal((await readAsAdmin(env, `conversations/${cid}`)).lastMessage.preview, 'second');
+
+    await assertSucceeds(updateDoc(doc(bob, 'conversations', cid, 'messages', mid), new FieldPath('reactions', 'bob'), '👍'));
+    await assertSucceeds(updateDoc(doc(alice, 'conversations', cid, 'messages', mid), {
+      unsent: true, text: '', imageUrl: null, artwork: null, replyTo: null, reactions: {},
+    }));
+    // gone is gone: an unsent message can't be brought back by editing it
+    await assertFails(updateDoc(doc(alice, 'conversations', cid, 'messages', mid), edit('back again')));
+  });
+
+  it('only for 15 minutes after sending, by the server clock', async () => {
+    const alice = chatDb(env, 'alice');
+    const cid = await ensureConversation(alice, 'alice', 'bob');
+    await seedMessage(cid, 'recent', 14);
+    await seedMessage(cid, 'old', 16);
+    await seedMessage(cid, 'ancient', 60 * 24);
+    await assertSucceeds(updateDoc(doc(alice, 'conversations', cid, 'messages', 'recent'), edit('still in time')));
+    await assertFails(updateDoc(doc(alice, 'conversations', cid, 'messages', 'old'), edit('too late')));
+    await assertFails(updateDoc(doc(alice, 'conversations', cid, 'messages', 'ancient'), edit('far too late')));
+    assert.equal((await readAsAdmin(env, `conversations/${cid}/messages/old`)).text, 'original');
+  });
+
+  it("denies editing someone else's message, as a non-member, or from a non-chat session", async () => {
+    const { cid, mid } = await conversationWithMessage(env, 'alice', 'bob', { text: 'mine' });
+    await assertFails(updateDoc(doc(chatDb(env, 'bob'), 'conversations', cid, 'messages', mid), edit('hijacked')));
+    await assertFails(updateDoc(doc(chatDb(env, 'carol'), 'conversations', cid, 'messages', mid), edit('hijacked')));
+    await assertFails(updateDoc(doc(googleDb(env, 'alice'), 'conversations', cid, 'messages', mid), edit('hijacked')));
+    await assertFails(updateDoc(doc(anonDb(env), 'conversations', cid, 'messages', mid), edit('hijacked')));
+    assert.equal((await readAsAdmin(env, `conversations/${cid}/messages/${mid}`)).text, 'mine');
+  });
+
+  it('denies empty or oversized text, a made-up edit time, an unmarked edit and edits of anything but the text', async () => {
+    const { cid, mid } = await conversationWithMessage(env, 'alice', 'bob', { text: 'original' });
+    const ref = doc(chatDb(env, 'alice'), 'conversations', cid, 'messages', mid);
+    await assertFails(updateDoc(ref, edit('')));
+    await assertFails(updateDoc(ref, edit('x'.repeat(4001))));
+    await assertFails(updateDoc(ref, edit(42)));
+    await assertFails(updateDoc(ref, { text: 'backdated', editedAt: Timestamp.fromMillis(Date.now() - 60 * MIN) }));
+    await assertFails(updateDoc(ref, { text: 'postdated', editedAt: future() }));
+    await assertFails(updateDoc(ref, { text: 'silent edit' })); // must be marked as edited
+    await assertFails(updateDoc(ref, { ...edit('new'), sender: 'bob' }));
+    await assertFails(updateDoc(ref, { ...edit('new'), type: 'like' }));
+    await assertFails(updateDoc(ref, { ...edit('new'), createdAt: serverTimestamp() })); // would restart the 15 minutes
+    await assertFails(updateDoc(ref, { ...edit('new'), reactions: { alice: '❤️' } }));
+    await assertFails(updateDoc(ref, { ...edit('new'), imageUrl: 'https://e.com/x.jpg' }));
+    await assertFails(updateDoc(ref, { ...edit('new'), sticker: true }));
+    await assertSucceeds(updateDoc(ref, edit('x'.repeat(4000))));
+  });
+
+  it('denies editing photos, stickers, likes, shared posts and call rows', async () => {
+    const alice = chatDb(env, 'alice');
+    const cid = await ensureConversation(alice, 'alice', 'bob');
+    const photo = await send(alice, 'alice', 'bob', { type: 'image', text: 'caption', imageUrl: 'https://e.com/p.jpg' });
+    const like = await send(alice, 'alice', 'bob', { type: 'like', text: '' });
+    const post = await send(alice, 'alice', 'bob', { type: 'artwork', text: '', artwork: { id: 'a1' } });
+    for (const mid of [photo, like, post]) {
+      await assertFails(updateDoc(doc(alice, 'conversations', cid, 'messages', mid), edit('now a text')));
+    }
+    await seedMessage(cid, 'call-1', 1, { type: 'call', text: 'Missed video call', call: { id: 'call-1', kind: 'video', outcome: 'missed', durationSec: 0 } });
+    await assertFails(updateDoc(doc(alice, 'conversations', cid, 'messages', 'call-1'), edit('Video call')));
+  });
+
+  it('the inbox preview only changes together with an edit of that very message', async () => {
+    const { cid, mid } = await conversationWithMessage(env, 'alice', 'bob', { text: 'first' });
+    const alice = chatDb(env, 'alice');
+    const bob = chatDb(env, 'bob');
+    const convRef = doc(alice, 'conversations', cid);
+    // no edit in the write
+    await assertFails(updateDoc(convRef, new FieldPath('lastMessage', 'preview'), 'rewritten'));
+    // an empty or oversized preview, or more than the preview
+    await assertFails(editBatch(alice, cid, mid, 'x'.repeat(300), { updatePreview: true }));
+    const batch = writeBatch(alice);
+    batch.update(doc(alice, 'conversations', cid, 'messages', mid), edit('edited'));
+    batch.update(convRef, new FieldPath('lastMessage', 'preview'), 'edited', new FieldPath('lastMessage', 'id'), 'other');
+    await assertFails(batch.commit());
+    const bumped = writeBatch(alice);
+    bumped.update(doc(alice, 'conversations', cid, 'messages', mid), edit('edited'));
+    bumped.update(convRef, new FieldPath('lastMessage', 'preview'), 'edited', 'updatedAt', serverTimestamp());
+    await assertFails(bumped.commit()); // an edit must not move the chat to the top of the inbox
+
+    // once bob's message is the latest, alice's edit of her older one may not touch the preview
+    await send(bob, 'bob', 'alice', { text: 'second' });
+    await assertFails(editBatch(alice, cid, mid, 'first, fixed', { updatePreview: true }));
+    assert.equal((await readAsAdmin(env, `conversations/${cid}`)).lastMessage.preview, 'second');
+
+    // and editing an older message of hers does not let her rewrite the preview of her latest one
+    const latest = await send(alice, 'alice', 'bob', { text: 'third' });
+    const sneaky = writeBatch(alice);
+    sneaky.update(doc(alice, 'conversations', cid, 'messages', mid), edit('first again'));
+    sneaky.update(convRef, new FieldPath('lastMessage', 'preview'), 'not what the last message says');
+    await assertFails(sneaky.commit());
+    await assertSucceeds(editBatch(alice, cid, latest, 'third!', { updatePreview: true }));
+  });
+});
+
+// =====================================================================================================
+describe('stickers', () => {
+  const ID = 'a'.repeat(64);
+  const OTHER_ID = '0123456789abcdef'.repeat(4);
+  const sticker = (extra = {}) => ({
+    url: 'https://firebasestorage.googleapis.com/v0/b/bucket/o/stickers%2Falice%2F' + ID + '.webp?alt=media&token=t',
+    width: 512,
+    height: 512,
+    animated: false,
+    addedAt: serverTimestamp(),
+    usedAt: serverTimestamp(),
+    ...extra,
+  });
+  // A sticker travels as an image message flagged as one, with its own preview
+  const stickerMessage = { type: 'image', text: '', imageUrl: 'https://e.com/s.webp', imageWidth: 512, imageHeight: 512 };
+  const asSticker = { message: { sticker: true }, lastMessage: { preview: 'Sent a sticker' } };
+
+  it('the owner adds stickers, reads the collection, moves one to the front and removes it', async () => {
+    const alice = chatDb(env, 'alice');
+    await assertSucceeds(setDoc(doc(alice, 'users/alice/stickers', ID), sticker()));
+    await assertSucceeds(setDoc(doc(alice, 'users/alice/stickers', OTHER_ID), sticker({ animated: true, width: 300, height: 180 })));
+    const mine = await assertSucceeds(getDocs(query(collection(alice, 'users/alice/stickers'), orderBy('usedAt', 'desc'), limit(300))));
+    assert.equal(mine.size, 2);
+    // sending it: only usedAt changes
+    await assertSucceeds(updateDoc(doc(alice, 'users/alice/stickers', ID), { usedAt: serverTimestamp() }));
+    await assertSucceeds(deleteDoc(doc(alice, 'users/alice/stickers', OTHER_ID)));
+    assert.equal(await readAsAdmin(env, `users/alice/stickers/${OTHER_ID}`), undefined);
+  });
+
+  it("a collection is private: nobody else reads or writes it", async () => {
+    await seed(env, (db) => setDoc(doc(db, 'users/alice/stickers', ID), sticker({ addedAt: Timestamp.now(), usedAt: Timestamp.now() })));
+    for (const db of [chatDb(env, 'bob'), googleDb(env, 'alice'), anonDb(env)]) {
+      await assertFails(getDoc(doc(db, 'users/alice/stickers', ID)));
+      await assertFails(getDocs(collection(db, 'users/alice/stickers')));
+      await assertFails(setDoc(doc(db, 'users/alice/stickers', OTHER_ID), sticker()));
+      await assertFails(updateDoc(doc(db, 'users/alice/stickers', ID), { usedAt: serverTimestamp() }));
+      await assertFails(deleteDoc(doc(db, 'users/alice/stickers', ID)));
+    }
+  });
+
+  it('denies malformed stickers, client times, ids that are not a hash, and edits', async () => {
+    const alice = chatDb(env, 'alice');
+    const ref = doc(alice, 'users/alice/stickers', ID);
+    await assertFails(setDoc(doc(alice, 'users/alice/stickers', 'my-sticker'), sticker()));
+    await assertFails(setDoc(doc(alice, 'users/alice/stickers', 'A'.repeat(64)), sticker()));
+    await assertFails(setDoc(ref, sticker({ url: '' })));
+    await assertFails(setDoc(ref, sticker({ url: 7 })));
+    await assertFails(setDoc(ref, sticker({ width: 0 })));
+    await assertFails(setDoc(ref, sticker({ height: 5000 })));
+    await assertFails(setDoc(ref, sticker({ width: '512' })));
+    await assertFails(setDoc(ref, sticker({ animated: 'yes' })));
+    await assertFails(setDoc(ref, sticker({ pack: 'cats' })));
+    await assertFails(setDoc(ref, sticker({ addedAt: Timestamp.fromMillis(0) })));
+    await assertFails(setDoc(ref, sticker({ usedAt: future() })));
+    const { animated, ...withoutAnimated } = sticker();
+    await assertFails(setDoc(ref, withoutAnimated));
+
+    await assertSucceeds(setDoc(ref, sticker()));
+    // once stored, a sticker's picture cannot be swapped and it cannot be pushed to the front with a made-up time
+    await assertFails(updateDoc(ref, { url: 'https://evil.example/x.webp' }));
+    await assertFails(updateDoc(ref, { usedAt: future() }));
+    await assertFails(updateDoc(ref, { usedAt: serverTimestamp(), width: 64 }));
+    await assertFails(updateDoc(ref, { addedAt: serverTimestamp() }));
+  });
+
+  it('a sticker is sent as an image message flagged as one, replied to, reacted to and unsent like any other', async () => {
+    const alice = chatDb(env, 'alice');
+    const bob = chatDb(env, 'bob');
+    const cid = await ensureConversation(alice, 'alice', 'bob');
+    const mid = await assertSucceeds(send(alice, 'alice', 'bob', stickerMessage, asSticker));
+    const sent = await readAsAdmin(env, `conversations/${cid}/messages/${mid}`);
+    assert.equal(sent.type, 'image');
+    assert.equal(sent.sticker, true);
+    const c = await readAsAdmin(env, `conversations/${cid}`);
+    assert.equal(c.lastMessage.type, 'image');
+    assert.equal(c.lastMessage.preview, 'Sent a sticker');
+
+    await assertSucceeds(updateDoc(doc(bob, 'conversations', cid, 'messages', mid), new FieldPath('reactions', 'bob'), '😂'));
+    await assertSucceeds(send(bob, 'bob', 'alice', {
+      ...stickerMessage,
+      replyTo: { id: mid, sender: 'alice', type: 'image', preview: 'Sent a sticker' },
+    }, asSticker));
+    // unsend exactly as the app writes it: the flag stays, the picture goes
+    await assertSucceeds(updateDoc(doc(alice, 'conversations', cid, 'messages', mid), {
+      unsent: true, text: '', imageUrl: null, artwork: null, replyTo: null, reactions: {},
+    }));
+    // an explicit "not a sticker" is fine on any message
+    await assertSucceeds(send(alice, 'alice', 'bob', { text: 'plain' }, { message: { sticker: false } }));
+  });
+
+  it('denies the sticker flag on anything that is not an image, a flag that is not a boolean, and a sticker without a picture', async () => {
+    const alice = chatDb(env, 'alice');
+    await ensureConversation(alice, 'alice', 'bob');
+    await assertFails(send(alice, 'alice', 'bob', { text: 'hi' }, { message: { sticker: true } }));
+    await assertFails(send(alice, 'alice', 'bob', { type: 'like', text: '' }, { message: { sticker: true } }));
+    await assertFails(send(alice, 'alice', 'bob', stickerMessage, { message: { sticker: 'yes' } }));
+    await assertFails(send(alice, 'alice', 'bob', { ...stickerMessage, imageUrl: null }, asSticker));
+    await assertFails(send(alice, 'alice', 'bob', { ...stickerMessage, imageUrl: '' }, asSticker));
+    // the flag cannot be put on (or taken off) a message afterwards
+    const photo = await send(alice, 'alice', 'bob', { type: 'image', text: '', imageUrl: 'https://e.com/p.jpg' });
+    await assertFails(updateDoc(doc(alice, 'conversations/alice__bob/messages', photo), { sticker: true }));
+  });
+});
+
+// =====================================================================================================
 describe('calls (written by the backend only)', () => {
   const call = (extra = {}) => ({
     usernames: ['alice', 'bob'],

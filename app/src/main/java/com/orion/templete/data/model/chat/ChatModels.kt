@@ -5,6 +5,15 @@ package com.orion.templete.data.model.chat
 
 const val ACTIVE_NOW_WINDOW_MS = 3 * 60 * 1000L
 
+// How long after it was sent a text message can still be edited (as on Instagram). The security rules enforce the
+// same window with the server's clock.
+const val MESSAGE_EDIT_WINDOW_MS = 15 * 60 * 1000L
+
+// Wire preview (lastMessage / replyTo / push) of a sticker. A sticker travels as an image message with
+// sticker = true, so app versions that don't know stickers still show the picture; this preview is how the inbox
+// and a reply quote tell it from a photo.
+const val STICKER_PREVIEW = "Sent a sticker"
+
 enum class MessageType(val wire: String) {
     TEXT("text"), IMAGE("image"), ARTWORK("artwork"), LIKE("like"), PROFILE("profile"),
     // An audio / video call in the thread ("Audio call · 2 min", "Missed video call"); written by the backend only
@@ -49,6 +58,23 @@ data class ProfileRef(
     val name: String? = null,
     val avatar: String? = null,
     val subtitle: String? = null,
+)
+
+// A sticker of the user's own collection. It is kept on the phone first and uploaded to the account afterwards
+// (users/{username}/stickers/{id}). The id is the SHA-256 of the image, so the same picture is never stored twice.
+// Sent as an image message with sticker = true.
+data class Sticker(
+    val id: String,
+    val url: String,
+    val width: Int,
+    val height: Int,
+    val animated: Boolean = false,
+    val addedAt: Long = 0L,
+    val usedAt: Long = 0L,
+    // The picture as a file on this phone, when it is kept here: shown at once, without the network
+    val localPath: String? = null,
+    // Added on this phone and not uploaded to the account yet (url is empty until it is)
+    val pending: Boolean = false,
 )
 
 // A call shown as a row in the thread. kind: "audio" | "video"; outcome: "completed" | "missed" | "declined" |
@@ -97,12 +123,16 @@ data class ChatMessage(
     val imageUrl: String? = null,
     val imageWidth: Int? = null,
     val imageHeight: Int? = null,
+    // An image message that is a sticker: drawn small and without a bubble, never opened in the photo viewer
+    val sticker: Boolean = false,
     val artwork: ArtworkRef? = null,
     val profile: ProfileRef? = null,
     val call: CallLog? = null,
     val replyTo: MessagePreview? = null,
     val reactions: Map<String, String> = emptyMap(), // username -> emoji
     val createdAt: Long,
+    // When the sender last changed the text (text messages only); null = never edited
+    val editedAt: Long? = null,
     val pending: Boolean = false, // written locally, not yet acknowledged by the server
     val unsent: Boolean = false,
 )
@@ -118,6 +148,12 @@ sealed interface OutgoingMessage {
         val width: Int?,
         val height: Int?,
         val caption: String = "",
+        override val replyTo: MessagePreview? = null,
+    ) : OutgoingMessage
+    data class Sticker(
+        val url: String,
+        val width: Int?,
+        val height: Int?,
         override val replyTo: MessagePreview? = null,
     ) : OutgoingMessage
     data class Artwork(val artwork: ArtworkRef, override val replyTo: MessagePreview? = null) : OutgoingMessage
